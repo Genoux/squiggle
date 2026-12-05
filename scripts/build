@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a release ships (R9), in dist/.
+# What a release ships, in dist/.
 #   scripts/build          this platform's bundle, and the signer, compiled
 #   scripts/build --sign   its signature
 #   scripts/build --feed   latest.json, from the signed bundles in dist/, and
@@ -8,7 +8,7 @@
 # bin/squiggle and skips the build; the app updates by running it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version="$(.toolkit/version)"
+version="$(scripts/version)"
 releases="https://github.com/Genoux/squiggle/releases/download/v$version"
 
 if [ "${1:-}" = --feed ]; then

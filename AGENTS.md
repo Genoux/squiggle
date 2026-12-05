@@ -784,11 +784,11 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   which the stroke matches the font's stem, and longer ones read as a coil
   or as letters. Beside the word it can still read as "nu". In the app
   icon the mark is 558 of the tile's 824 wide, on a tile shaded from
-  #4A4540 at the top to the ink below (R10.4): the flat ink tile read as
+  #4A4540 at the top to the ink below (the App icons standard): the flat ink tile read as
   flat beside the other launcher icons. Linux gets the same drawing scaled
   to its grid (`app-icon-linux-256.png`, tile 896 at 64, R10.2). In the Linux
   tray the mark spans the full width of an 18-unit canvas, 22% ink, so it
-  weighs the same as the owner's other tray icons (R10): on a 22-unit
+  weighs the same as the owner's other tray icons (the App icons standard): on a 22-unit
   canvas with one pixel per unit it sat at 15% ink and looked small beside
   them, measured 2026-11-12. Its edges no longer land on the pixel grid at
   22 px; the bar scales the pixels to its own height anyway. It replaced Fold
@@ -820,7 +820,7 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
 ## Updating
 
 - An installed Squiggle updates from the latest published GitHub Release,
-  never by pulling and rebuilding (jb-toolkit R9). The repository is public
+  never by pulling and rebuilding (the Apps update themselves standard). The repository is public
   for that reason: a private release needs a token, and a token inside an
   app is a leak.
 - The update is the release bundle, and installing it is running the
@@ -927,4 +927,3 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   to X.Y.Z` commit in the pull request, then tag `vX.Y.Z` on main once it
   has merged. Releases are drafts until someone has run the build.
 
-Every agent follows the shared rules in `.toolkit/RULES.md` (managed by jb-toolkit); deliberate exceptions are in `.jb-exceptions`.

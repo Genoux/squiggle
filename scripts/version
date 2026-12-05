@@ -1,10 +1,9 @@
 #!/bin/sh
-# Managed by jb-toolkit (jb sync). RULES.md R4.2.
 # Prints the project version (the top-level one: never a nested or dependency version). Fails when no manifest names one or two disagree.
-#   .toolkit/version          print the version
-#   .toolkit/version --files  print "<file> <version>" for every manifest read
+#   scripts/version          print the version
+#   scripts/version --files  print "<file> <version>" for every manifest read
 # Extra manifests (e.g. workspace members) go one path per line in
-# .toolkit/version-files, which the project owns.
+# scripts/version-files, which the project owns.
 cd "$(dirname "$0")/.." || exit 1
 
 read_version() {
@@ -39,8 +38,8 @@ files=""
 for f in Cargo.toml package.json pyproject.toml VERSION; do
   [ -f "$f" ] && files="$files $f"
 done
-if [ -f .toolkit/version-files ]; then
-  files="$files $(grep -v '^[[:space:]]*#' .toolkit/version-files | tr '\n' ' ')"
+if [ -f scripts/version-files ]; then
+  files="$files $(grep -v '^[[:space:]]*#' scripts/version-files | tr '\n' ' ')"
 fi
 
 found=""

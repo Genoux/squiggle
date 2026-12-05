@@ -77,9 +77,43 @@ jobs:
           bash -n packaging/install.sh
           bash -n packaging/uninstall.sh
 
-  # jb-toolkit's standard checks (jb check --ci, secret scan); the build and
-  # scripts/check stay in the job above, which needs this project's setup.
-  standard:
-    uses: Genoux/jb-toolkit/.github/workflows/verify.yml@main
-    with:
-      scripts-check: false
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The MIT CLI, not gitleaks-action: the action needs a GITLEAKS_LICENSE
+      # secret for organization repositories (gitleaks-action README, "License").
+      - name: Install gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
+
+      # The event's commits; a first push or a force push scans everything.
+      - name: Scan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          commit_range=""
+          case "${EVENT_NAME}" in
+            pull_request) commit_range="${PR_BASE_SHA}..${PR_HEAD_SHA}" ;;
+            push) commit_range="${PUSH_BEFORE_SHA}..${PUSH_AFTER_SHA}" ;;
+          esac
+          if [ -n "${commit_range}" ] && git rev-parse --quiet --verify "${commit_range%%..*}^{commit}" >/dev/null; then
+            "${RUNNER_TEMP}/gitleaks" git --redact --no-banner --log-opts="${commit_range}"
+          else
+            "${RUNNER_TEMP}/gitleaks" git --redact --no-banner
+          fi
