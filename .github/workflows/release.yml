@@ -29,7 +29,7 @@ jobs:
       - name: Version matches the tag
         run: |
           expected="${GITHUB_REF_NAME#v}"
-          found=$(.toolkit/version)
+          found=$(scripts/version)
           if [ "$found" != "$expected" ]; then
             echo "manifests say $found, tag is $expected" >&2
             exit 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one health check (R5). CI runs exactly this.
+# The one health check. CI runs exactly this.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all --check

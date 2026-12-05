@@ -27,7 +27,7 @@ else
 fi
 magick "$out"/png/app-icon-{16,32,48,64,128,256}.png "$out/squiggle.ico" < /dev/null
 
-# Linux icon themes draw their tiles larger than Apple's grid (R10.2): the
+# Linux icon themes draw their tiles larger than Apple's grid (the App icons standard): the
 # same drawing, scaled about the centre by 896/824, so the tile lands at
 # 896 x 896 from 64.
 linux="$(mktemp --suffix=.svg)"
