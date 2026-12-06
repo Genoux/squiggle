@@ -783,7 +783,8 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   straight runs were chosen among 0, 2, 4 and 6 units: 2 is the length at
   which the stroke matches the font's stem, and longer ones read as a coil
   or as letters. Beside the word it can still read as "nu". In the app
-  icon the mark is 558 of the tile's 824 wide, on a tile shaded from
+  icon the mark is 642 of the tile's 824 wide (78%, R10.4's cap; ink 13.4%
+  of the tile, short of 15% because the cap stops it), on a tile shaded from
   #4A4540 at the top to the ink below (the App icons standard): the flat ink tile read as
   flat beside the other launcher icons. Linux gets the same drawing scaled
   to its grid (`app-icon-linux-256.png`, tile 896 at 64, R10.2). In the Linux
