@@ -176,10 +176,10 @@ impl LinuxHost {
 }
 
 fn classify(field: Field) -> Target {
-    if field.skipped().is_some() {
-        Target::Other
-    } else {
-        Target::Field(field.source())
+    match field.skipped() {
+        Ok(Some(_)) => Target::Other,
+        Ok(None) => Target::Field(field.source()),
+        Err(_) => Target::Unknown,
     }
 }
 
@@ -262,10 +262,12 @@ impl Host for LinuxHost {
         self
     }
 
-    fn undo(&self) {
+    fn undo(&self) -> bool {
         if let Err(why) = self.send_keys("CTRL", hypr::KEY_Z) {
             note!("undo not sent: {why}");
+            return false;
         }
+        true
     }
 
     fn clock(&self, at: Instant) -> String {

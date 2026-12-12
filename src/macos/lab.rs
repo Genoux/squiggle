@@ -944,8 +944,6 @@ pub fn run(args: &[String]) -> Result<()> {
     let browser = flag("--browser");
     let show = args.iter().any(|a| a == "--show");
 
-    let board = objc2_app_kit::NSPasteboard::generalPasteboard();
-    let saved = paste::save(&board);
     let mut report = Vec::new();
     let result = (|| -> Result<()> {
         match browser.as_deref() {
@@ -972,38 +970,25 @@ pub fn run(args: &[String]) -> Result<()> {
                     if wanted != "all" && !wanted.split(',').any(|w| w == *name) {
                         continue;
                     }
-                    if !std::path::Path::new(&format!("/Applications/{app}.app")).exists() {
-                        println!("{app}: not installed, skipped");
-                        continue;
-                    }
-                    let mut tab = match Browser::open(app, bundle) {
-                        Ok(tab) => tab,
-                        Err(err) => {
-                            println!("{app}: {err:#}");
-                            continue;
-                        }
-                    };
+                    let mut tab =
+                        Browser::open(app, bundle).with_context(|| format!("opening {app}"))?;
                     let pid = tab.pid;
                     if args.iter().any(|a| a == "--probe") {
                         probe(&mut tab)?;
                         let _ = tab.ask(json!({"cmd": "done"}));
                         continue;
                     }
-                    if run_on(&mut tab, pid, app, &web, only.as_deref(), show, &mut report).is_err()
-                    {
-                        continue;
-                    }
+                    let run = run_on(&mut tab, pid, app, &web, only.as_deref(), show, &mut report);
                     let _ = tab.ask(json!({"cmd": "done"}));
+                    run?;
                 }
                 Ok(())
             }
         }
     })();
 
-    // Give the last paste's own restore time to run, then put back what
-    // the clipboard held before the lab.
+    // A separate lab-wide restore would overwrite anything copied during the run.
     std::thread::sleep(Duration::from_millis(400));
-    paste::restore(&board, saved);
     paste::target(0);
     result?;
 
@@ -1526,9 +1511,7 @@ pub fn e2e(args: &[String]) -> Result<()> {
 
     let mut results = Vec::new();
     for (name, app_name, bundle) in BROWSERS {
-        if !wanted.split(',').any(|w| w == *name)
-            || !std::path::Path::new(&format!("/Applications/{app_name}.app")).exists()
-        {
+        if !wanted.split(',').any(|w| w == *name) {
             continue;
         }
         let mut tab = match Browser::open(app_name, bundle) {
@@ -1565,7 +1548,7 @@ pub fn e2e(args: &[String]) -> Result<()> {
         lab_dir.join("e2e.json"),
         serde_json::to_string_pretty(&json!(results))?,
     )?;
-    if results.iter().any(|r| r["ok"] != true) {
+    if results.is_empty() || results.iter().any(|r| r["ok"] != true) {
         bail!("an end-to-end case failed");
     }
     Ok(())

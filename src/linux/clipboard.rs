@@ -88,7 +88,10 @@ fn prepare(text: &str) -> Result<Staged, Refusal> {
     if let Err(why) = offer(text) {
         note!("fix not pasted: {why}");
         // The offer may have landed before it was refused.
-        restore(saved);
+        give_back(Staged {
+            saved,
+            offered: text.to_owned(),
+        });
         return Err("the clipboard did not take the text");
     }
     Ok(Staged {

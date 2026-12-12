@@ -77,6 +77,18 @@ impl<H: Host, O: Overlay> Engine<H, O> {
             return vec![(index, fix.clone())];
         }
         let (start, end) = sentence(&self.text, fix.start);
+        let mut start = start;
+        let mut end = end;
+        for (at, c) in self.text.chars().enumerate().take(end).skip(start) {
+            if c == '\u{fffc}' {
+                if at < fix.start {
+                    start = at + 1;
+                } else {
+                    end = at;
+                    break;
+                }
+            }
+        }
         self.fixes
             .iter()
             .enumerate()
@@ -104,35 +116,20 @@ impl<H: Host, O: Overlay> Engine<H, O> {
             .iter()
             .position(|f| f.start == shown.start && f.end == shown.end)
         {
-            Some(index) if self.fixes[index] == shown => self.card_for = Some(index),
             Some(index) => {
-                // Redrawn on the next tick, 50ms on; the content changes, the
-                // card does not blink away.
                 self.card_for = Some(index);
-                self.set_card_fix(Some(self.fixes[index].clone()));
-                self.card_stale = Some(word);
+                let members = self.group(index);
+                let changed = self.fixes[index] != shown
+                    || !members.iter().map(|(_, fix)| fix).eq(&self.preview);
+                self.card_stale = changed.then_some(word);
             }
-            None if self.overlay.card_frame().is_some() => {
+            None if self.preview.len() == 1 && self.overlay.card_frame().is_some() => {
+                self.card_stale = None;
                 note!("card's fix withdrawn; card kept until the pointer leaves");
                 self.card_for = Some(ORPHAN);
             }
             None => self.hide_card(),
         }
-    }
-
-    /// The fix an action is about: the one the card is showing, not the index
-    /// baked into the button when the card was drawn - the list can have been
-    /// rebuilt since.
-    pub(super) fn showing(&self, tagged: usize) -> usize {
-        self.card_for.unwrap_or(tagged)
-    }
-
-    /// The fix the card shows, kept with the card itself so it can still be
-    /// accepted after the list it came from was rebuilt.
-    pub(super) fn shown_fix(&self, tagged: usize) -> Option<Fix> {
-        self.card_fix
-            .clone()
-            .or_else(|| self.fixes.get(tagged).cloned())
     }
 
     fn set_card_fix(&mut self, fix: Option<Fix>) {
@@ -143,6 +140,10 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     pub(super) fn hide_card(&mut self) {
         self.overlay.hide_card();
         self.card_for = None;
+        self.preview.clear();
+        self.set_card_fix(None);
+        self.card_stale = None;
+        self.card_word = None;
     }
 
     fn open_card(&mut self, index: usize, word: Rect) {
@@ -155,7 +156,9 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         let Some(content) = card(index, &members, &self.text) else {
             return;
         };
-        self.overlay.show_card(index, &content, word);
+        self.preview = members.into_iter().map(|(_, fix)| fix).collect();
+        self.card_tag = self.card_tag.wrapping_add(1);
+        self.overlay.show_card(self.card_tag, &content, word);
         self.card_for = Some(index);
     }
 

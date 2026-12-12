@@ -99,7 +99,9 @@ const EDITORS: &[&str] = &[
 /// Why a field is not prose, from its ARIA role, its input type and its
 /// classes as the page set them (any may be empty).
 pub fn field(role: &str, input: &str, classes: &str) -> Option<&'static str> {
-    if role.split_whitespace().any(|role| ROLES.contains(&role)) {
+    if input.eq_ignore_ascii_case("password") {
+        Some("a password field")
+    } else if role.split_whitespace().any(|role| ROLES.contains(&role)) {
         Some("a search or address field")
     } else if INPUTS.contains(&input) {
         Some("an address or number field")
@@ -143,6 +145,7 @@ mod tests {
 
     #[test]
     fn search_address_and_number_fields_are_not_prose() {
+        assert!(field("textbox", "password", "").is_some());
         assert!(field("combobox", "", "").is_some());
         assert!(field("searchbox", "search", "").is_some());
         assert!(field("textbox", "email", "").is_some());

@@ -46,7 +46,14 @@ pub fn trusted(prompt: bool) -> bool {
     unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
 }
 
+struct Selection {
+    before: Option<(usize, usize)>,
+    selected: (usize, usize),
+    words: String,
+}
+
 pub struct Field {
+    selection: std::cell::RefCell<Option<Selection>>,
     element: CFRetained<AXUIElement>,
     /// The app it belongs to.
     pid: i32,
@@ -119,13 +126,22 @@ impl PartialEq for Field {
 }
 
 fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
+    query(element, name).ok().flatten()
+}
+
+fn query(element: &AXUIElement, name: &'static str) -> Result<Option<CFRetained<CFType>>, AXError> {
     let name = CFString::from_static_str(name);
     let mut value: *const CFType = std::ptr::null();
     let error = unsafe { element.copy_attribute_value(&name, NonNull::from(&mut value)) };
-    if error != AXError::Success || value.is_null() {
-        return None;
+    if error == AXError::NoValue || error == AXError::AttributeUnsupported {
+        return Ok(None);
     }
-    Some(unsafe { CFRetained::from_raw(NonNull::new_unchecked(value as *mut CFType)) })
+    if error != AXError::Success || value.is_null() {
+        return Err(error);
+    }
+    Ok(Some(unsafe {
+        CFRetained::from_raw(NonNull::new_unchecked(value as *mut CFType))
+    }))
 }
 
 fn string_attribute(element: &AXUIElement, name: &'static str) -> Option<String> {
@@ -303,7 +319,10 @@ fn examine_focus(current: Option<&Field>) -> Result<Option<Field>, (bool, String
     // Every element has a role; none back means the app did not answer.
     let role = string_attribute(&element, "AXRole")
         .ok_or_else(|| (false, format!("{app}: the focused element did not answer")))?;
-    let subrole = string_attribute(&element, "AXSubrole").unwrap_or_default();
+    let subrole = query(&element, "AXSubrole")
+        .map_err(|_| (false, format!("{app}: the field type did not answer")))?
+        .and_then(|s| s.downcast_ref::<CFString>().map(|s| s.to_string()))
+        .unwrap_or_default();
     if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
         return Err((true, "a password field, never read".into()));
     }
@@ -376,6 +395,7 @@ impl Field {
             hidden: std::cell::RefCell::new((String::new(), None, true)),
             lines: std::cell::RefCell::new(None),
             direct: std::cell::Cell::new(None),
+            selection: Default::default(),
         }
     }
 
@@ -516,11 +536,13 @@ impl Field {
         Field::new(segment.element.clone()).own(local, length)
     }
 
-    /// Selects a UTF-16 range in the field; whether the app reports that
-    /// exact range selected within `SETTLE`.
     /// Selects a UTF-16 range of the value [`value`](Self::value) last
     /// read, and confirms the app selected exactly that text.
     pub fn select_utf16(&self, location: usize, length: usize) -> bool {
+        self.selection.take();
+        if !self.focused() {
+            return false;
+        }
         let value_location = location;
         let value_end = location + length;
         let original = {
@@ -552,6 +574,11 @@ impl Field {
             && web(&self.element)
             && (self.starts_line(value_location) || self.ends_line(value_end));
         let name = CFString::from_static_str("AXSelectedTextRange");
+        self.selection.replace(Some(Selection {
+            before: self.selected_range(),
+            selected: (location, length),
+            words: original.clone(),
+        }));
         if touches {
             let step = original.chars().next().map_or(1, char::len_utf16);
             let Some(caret) = range_value(location + step, 0) else {
@@ -560,6 +587,9 @@ impl Field {
             if unsafe { self.element.set_attribute_value(&name, &caret) } != AXError::Success
                 || !settle(|| self.selected_range() == Some((location + step, 0)))
             {
+                return false;
+            }
+            if !self.focused() {
                 return false;
             }
             crate::macos::paste::left();
@@ -594,18 +624,7 @@ impl Field {
         // character early was confirmed, and the paste ate the space before
         // the word (a fix to "llimit" in a list left the field a character
         // short, and the line's spacing with it).
-        match string_attribute(&self.element, "AXSelectedText") {
-            Some(selected) if selected != original => {
-                note!(
-                    "{}: selected {:?} where {:?} was expected",
-                    self.app(),
-                    selected,
-                    original
-                );
-                false
-            }
-            _ => true,
-        }
+        self.still_selected()
     }
 
     /// For `squiggle lab --probe`: how the app counts this field's text.
@@ -780,6 +799,7 @@ impl Field {
             return Write::Ignored;
         }
         if !self.select_utf16(location, length) {
+            self.deselect();
             return Write::Unsafe;
         }
         let name = CFString::from_static_str("AXSelectedText");
@@ -791,6 +811,11 @@ impl Field {
             self.value()
         };
         let outcome = classify(before, after.as_deref(), expected);
+        if outcome != Write::Done {
+            self.deselect();
+        } else {
+            self.selection.take();
+        }
         if outcome != Write::Unsafe {
             self.direct.set(Some(outcome == Write::Done));
         }
@@ -899,6 +924,34 @@ impl surface::Field for Field {
     fn bounds(&self, start: usize, len: usize) -> Option<Rect> {
         let (location, length) = self.utf16(start, len);
         self.bounds_utf16(location, length).map(Rect::from)
+    }
+
+    fn focused(&self) -> bool {
+        // The offscreen lab addresses its host directly, bypassing foreground focus.
+        if crate::macos::paste::targets(self.pid) {
+            return true;
+        }
+        frontmost_pid() == Some(self.pid) && matches!(focus(Some(self)), Focus::Same)
+    }
+
+    fn still_selected(&self) -> bool {
+        let held = self.selection.borrow();
+        let Some(held) = held.as_ref() else {
+            return false;
+        };
+        self.selected_range() == Some(held.selected)
+            && (held.selected.1 == 0
+                || string_attribute(&self.element, "AXSelectedText").as_ref() == Some(&held.words))
+            && self.focused()
+    }
+
+    fn deselect(&self) {
+        if let Some(held) = self.selection.take()
+            && let Some((start, len)) = held.before
+            && self.selected_range() == Some(held.selected)
+        {
+            self.select_raw(start, len);
+        }
     }
 
     fn select(&self, start: usize, len: usize) -> bool {

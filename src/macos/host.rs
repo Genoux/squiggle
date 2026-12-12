@@ -91,8 +91,8 @@ impl Host for MacHost {
         &paste::Pasteboard
     }
 
-    fn undo(&self) {
-        paste::undo();
+    fn undo(&self) -> bool {
+        paste::undo()
     }
 
     fn clock(&self, at: Instant) -> String {
