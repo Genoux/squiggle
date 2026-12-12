@@ -84,7 +84,7 @@ impl Config {
             }
             let at = format!("{}:{}", path.display(), number + 1);
             let Some((key, value)) = line.split_once('=') else {
-                bail!("{at}: expected `key = value`, found {line:?}");
+                bail!("{at}: expected `key = value`");
             };
             let value = value.trim().trim_matches('"').to_string();
             match key.trim() {
@@ -94,15 +94,15 @@ impl Config {
                     "american" | "british" | "canadian" | "australian" | "indian" => {
                         config.dialect = value
                     }
-                    other => bail!("{at}: unknown dialect {other:?}"),
+                    _ => bail!("{at}: unknown dialect"),
                 },
                 // Settings since removed: "Check as I type" and apps turned
                 // off from the menu. Read and let go, so the file still
                 // loads and an old `enabled = false` cannot leave Squiggle
                 // off with no switch to turn it on; the next save drops them.
                 "enabled" | "off_in" => {}
-                // Named, not echoed: the line may be a key pasted in the wrong place.
-                other => bail!("{at}: unknown setting {other:?}"),
+                // Even the setting name may be a key pasted in the wrong place.
+                _ => bail!("{at}: unknown setting"),
             }
         }
         Ok(config)
@@ -112,12 +112,14 @@ impl Config {
         self.save_to(&config_path())
     }
 
-    /// Loads, changes and saves in one step; a file that cannot be read
-    /// starts from the defaults rather than blocking the change.
     pub fn update(change: impl FnOnce(&mut Config)) -> Result<()> {
-        let mut config = Self::load().unwrap_or_default();
+        Self::update_at(&config_path(), change)
+    }
+
+    fn update_at(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
+        let mut config = Self::load_from(path)?;
         change(&mut config);
-        config.save()
+        config.save_to(path)
     }
 
     /// Written to a temporary file and renamed over the target, with the key
@@ -161,7 +163,7 @@ fn boolean(at: &str, value: &str) -> Result<bool> {
     match value {
         "true" => Ok(true),
         "false" => Ok(false),
-        other => bail!("{at}: expected true or false, found {other:?}"),
+        _ => bail!("{at}: expected true or false"),
     }
 }
 
@@ -388,5 +390,20 @@ mod tests {
             !saved.contains("off_in") && !saved.contains("enabled"),
             "{saved}"
         );
+    }
+
+    #[test]
+    fn a_broken_config_is_preserved_and_never_echoed() {
+        let path = scratch("broken");
+        for prefix in ["", "ai = ", "dialect = ", "secret = "] {
+            let text = format!("openrouter_key = kept\n{prefix}sensitive");
+            std::fs::write(&path, &text).unwrap();
+            let error = Config::update_at(&path, |c| c.ai = false)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(":2:"));
+            assert!(!error.contains("sensitive"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
     }
 }

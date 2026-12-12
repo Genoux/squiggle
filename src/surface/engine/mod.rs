@@ -90,6 +90,7 @@ type Dismissal = (String, String, String);
 pub struct Status {
     pub trusted: bool,
     pub ai: bool,
+    pub has_key: bool,
     /// "Paused until 15:40", while paused.
     pub paused: Option<String>,
     /// The model refuses for a reason only the writer can end; see
@@ -260,6 +261,7 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         Status {
             trusted: self.trusted,
             ai: self.ai_on(),
+            has_key: self.config.openrouter_key.is_some(),
             paused: self.paused_until.as_ref().map(|(_, line)| line.clone()),
             blocked: self
                 .ai_error

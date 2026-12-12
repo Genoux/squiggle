@@ -6,9 +6,7 @@ use crate::macos::dictionary::Dictionary;
 use crate::macos::host::MacHost;
 use crate::macos::overlay::Overlay;
 use crate::surface::menu::{Command, Item, menu};
-use crate::surface::{
-    ADD_CREDITS, Action, Engine, Status, TICK, parse_key, recent_log, update_config,
-};
+use crate::surface::{ADD_CREDITS, Action, Engine, Status, TICK, recent_log, save_key};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{
@@ -192,8 +190,10 @@ impl Controller {
                 }
             }
             Command::ToggleAi => self.update(Engine::toggle_ai),
-            Command::SetKey => {
-                ask_for_key(self.mtm());
+            Command::SetKey | Command::SetupAi => {
+                if !ask_for_key(self.mtm(), command == Command::SetupAi) {
+                    return;
+                }
                 self.update(|engine| {
                     engine.clear_ai_error();
                     engine.reset();
@@ -330,7 +330,7 @@ fn copy_recent_log(mtm: MainThreadMarker) {
     alert.runModal();
 }
 
-fn ask_for_key(mtm: MainThreadMarker) {
+fn ask_for_key(mtm: MainThreadMarker, enable: bool) -> bool {
     let app = NSApplication::sharedApplication(mtm);
     #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
@@ -352,8 +352,8 @@ fn ask_for_key(mtm: MainThreadMarker) {
     alert.setAccessoryView(Some(&input));
     alert.window().setInitialFirstResponder(Some(&input));
     if alert.runModal() == NSAlertFirstButtonReturn {
-        match parse_key(&input.stringValue().to_string()) {
-            Ok(key) => update_config(|c| c.openrouter_key = key),
+        match save_key(&input.stringValue().to_string(), enable) {
+            Ok(()) => return true,
             Err(refusal) => {
                 let warning = NSAlert::new(mtm);
                 warning.setMessageText(&NSString::from_str(refusal));
@@ -361,6 +361,7 @@ fn ask_for_key(mtm: MainThreadMarker) {
             }
         }
     }
+    false
 }
 
 fn menu_item(

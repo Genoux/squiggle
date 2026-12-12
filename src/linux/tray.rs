@@ -154,6 +154,7 @@ mod tests {
     fn status() -> Status {
         Status {
             trusted: true,
+            has_key: true,
             ai: false,
             paused: None,
             blocked: None,

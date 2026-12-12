@@ -148,10 +148,12 @@ pub trait Overlay {
 
 /// Changes the saved settings. A failed save is logged: the menu has no
 /// place to show it.
-pub fn update_config(change: impl FnOnce(&mut Config)) {
+pub fn update_config(change: impl FnOnce(&mut Config)) -> bool {
     if let Err(err) = Config::update(change) {
         note!("saving settings: {err:#}");
+        return false;
     }
+    true
 }
 
 /// Lines of the log "Copy recent log" takes: a few minutes of use.
@@ -166,6 +168,20 @@ pub fn recent_log(log: &str) -> String {
 
 /// Where "add OpenRouter credits…" leads.
 pub const ADD_CREDITS: &str = "https://openrouter.ai/settings/credits";
+
+pub const SAVE_ERROR: &str = "Couldn’t save settings. Check config.toml.";
+
+pub fn save_key(input: &str, enable: bool) -> Result<(), &'static str> {
+    let key = parse_key(input)?;
+    update_config(|config| {
+        if enable && key.is_some() {
+            config.ai = true;
+        }
+        config.openrouter_key = key;
+    })
+    .then_some(())
+    .ok_or(SAVE_ERROR)
+}
 
 pub const BAD_KEY: &str = "That does not look like an OpenRouter key";
 

@@ -117,9 +117,9 @@ fn apply(
             }
         }
         Command::ToggleAi => engine.toggle_ai(),
-        Command::SetKey => {
+        Command::SetKey | Command::SetupAi => {
             let shared = shared.clone();
-            key::ask(move || {
+            key::ask(command == Command::SetupAi, move || {
                 with_engine(&shared, |engine| {
                     engine.clear_ai_error();
                     engine.reset();
