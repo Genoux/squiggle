@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+png = pathlib.Path(__file__).resolve().parent / "generated" / "png"
+out = pathlib.Path(sys.argv[1]).resolve()
+sizes = [(16, "icp4", "ic11"), (32, "icp5", "ic12"), (128, "ic07", "ic13"),
+         (256, "ic08", "ic14"), (512, "ic09", "ic10")]
+
+
+def chunk(kind, data):
+    return struct.pack(">4sI", kind.encode(), len(data) + 8) + data
+
+
+with tempfile.TemporaryDirectory() as folder:
+    icons = pathlib.Path(folder) / "Squiggle.iconset"
+    icons.mkdir()
+    parts = []
+    for size, normal, retina in sizes:
+        for scale, suffix, kind in [(1, "", normal), (2, "@2x", retina)]:
+            source = png / f"app-icon-{size * scale}.png"
+            shutil.copyfile(source, icons / f"icon_{size}x{size}{suffix}.png")
+            parts.append(chunk(kind, source.read_bytes()))
+    if sys.platform == "darwin":
+        subprocess.run(["iconutil", "-c", "icns", icons, "-o", out], check=True)
+    else:
+        out.write_bytes(chunk("icns", b"".join(parts)))

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Renders every icon file the app and the site ship from the SVGs beside
 # this script. Run it after changing one of them, and commit what it writes.
-# Needs rsvg-convert and ImageMagick (brew install librsvg imagemagick). The
-# .icns needs macOS's iconutil: elsewhere it is left as it was, and must be
-# rebuilt on a Mac before a release.
+# Needs rsvg-convert, ImageMagick and Python 3.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=generated
@@ -13,24 +11,13 @@ rm -rf "$out/png" && mkdir -p "$out/png"
 for size in 16 32 48 64 128 256 512 1024; do
   rsvg-convert -w "$size" -h "$size" app-icon.svg -o "$out/png/app-icon-$size.png"
 done
-if command -v iconutil > /dev/null; then
-  mkdir -p "$out/Squiggle.iconset"
-  for size in 16 32 128 256 512; do
-    cp "$out/png/app-icon-$size.png" "$out/Squiggle.iconset/icon_${size}x${size}.png"
-    rsvg-convert -w $((size * 2)) -h $((size * 2)) app-icon.svg \
-      -o "$out/Squiggle.iconset/icon_${size}x${size}@2x.png"
-  done
-  iconutil -c icns "$out/Squiggle.iconset" -o "$out/Squiggle.icns"
-  rm -rf "$out/Squiggle.iconset"
-else
-  echo "no iconutil here: $out/Squiggle.icns was not rebuilt, run this on a Mac" >&2
-fi
+./build-icns "$out/Squiggle.icns"
 magick "$out"/png/app-icon-{16,32,48,64,128,256}.png "$out/squiggle.ico" < /dev/null
 
 # Linux icon themes draw their tiles larger than Apple's grid (the App icons standard): the
 # same drawing, scaled about the centre by 896/824, so the tile lands at
 # 896 x 896 from 64.
-linux="$(mktemp --suffix=.svg)"
+linux="$(mktemp)"
 sed 's|</defs>|</defs><g transform="translate(512 512) scale(1.087379) translate(-512 -512)">|; s|</svg>|</g></svg>|' \
   app-icon.svg > "$linux"
 rsvg-convert -w 256 -h 256 "$linux" -o "$out/png/app-icon-linux-256.png"
