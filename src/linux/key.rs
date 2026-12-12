@@ -1,7 +1,7 @@
 //! The OpenRouter key window. A regular toplevel, not a layer surface: only
 //! a toplevel takes keyboard focus on Wayland, and the key is pasted in.
 
-use crate::surface::{parse_key, update_config};
+use crate::surface::save_key;
 use gtk::prelude::*;
 use gtk4 as gtk;
 use squiggle_core::Config;
@@ -13,17 +13,17 @@ thread_local! {
 
 /// Opens the window, or raises it if it is open. `saved` runs after the key
 /// is written.
-pub fn ask(saved: impl Fn() + 'static) {
+pub fn ask(enable: bool, saved: impl Fn() + 'static) {
     if let Some(window) = OPEN.with_borrow(Clone::clone) {
         window.present();
         return;
     }
-    let window = build(saved);
+    let window = build(enable, saved);
     OPEN.set(Some(window.clone()));
     window.present();
 }
 
-fn build(saved: impl Fn() + 'static) -> gtk::Window {
+fn build(enable: bool, saved: impl Fn() + 'static) -> gtk::Window {
     let entry = gtk::PasswordEntry::builder()
         .show_peek_icon(true)
         .activates_default(true)
@@ -80,9 +80,8 @@ fn build(saved: impl Fn() + 'static) -> gtk::Window {
     });
     save.connect_clicked({
         let window = window.clone();
-        move |_| match parse_key(&entry.text()) {
-            Ok(key) => {
-                update_config(|config| config.openrouter_key = key);
+        move |_| match save_key(&entry.text(), enable) {
+            Ok(()) => {
                 saved();
                 window.close();
             }

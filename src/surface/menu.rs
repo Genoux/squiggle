@@ -22,6 +22,7 @@ pub enum Command {
     TurnOn(usize),
     TurnAllOn,
     ToggleAi,
+    SetupAi,
     SetKey,
     Spelling(usize),
     Dictionary,
@@ -142,7 +143,11 @@ pub fn menu(status: &Status) -> Vec<Item> {
         Item::Check {
             label: "AI suggestions".into(),
             on: status.ai,
-            command: Command::ToggleAi,
+            command: if status.has_key {
+                Command::ToggleAi
+            } else {
+                Command::SetupAi
+            },
         },
         Item::Submenu {
             label: "Spelling".into(),
@@ -164,6 +169,7 @@ mod tests {
     fn status() -> Status {
         Status {
             trusted: true,
+            has_key: true,
             ai: true,
             paused: None,
             blocked: None,
@@ -346,5 +352,17 @@ mod tests {
     fn untrusted_offers_access_first() {
         let items = with(|s| s.trusted = false);
         assert_eq!(labels(&items)[1], "Grant Accessibility access…");
+    }
+    #[test]
+    fn the_first_ai_click_opens_setup() {
+        let items = with(|s| {
+            s.ai = false;
+            s.has_key = false;
+        });
+        assert!(items.contains(&Item::Check {
+            label: "AI suggestions".into(),
+            on: false,
+            command: Command::SetupAi
+        }));
     }
 }
