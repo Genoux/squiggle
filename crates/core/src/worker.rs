@@ -16,11 +16,17 @@
 use crate::config::{self, Config};
 use crate::fix::Fix;
 use crate::{Local, ai, improve, protect};
-use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
-#[derive(Debug, Clone)]
-pub struct Request {
+#[derive(Clone)]
+struct Request {
+    cancelled: Arc<AtomicBool>,
+    config: Config,
     /// Bumped by the caller for every new text; outcomes carry it back so a
     /// late answer for old text is recognisable and dropped.
     pub generation: u64,
@@ -65,6 +71,7 @@ enum Pass {
 pub struct Worker {
     requests: Sender<Request>,
     outcomes: Receiver<Outcome>,
+    cancelled: Arc<AtomicBool>,
 }
 
 /// Paragraph caches are cleared past this many entries rather than evicted
@@ -95,11 +102,26 @@ impl Worker {
             .spawn(move || model_loop(Pass::Improve, improve_in, improve_tx))
             .expect("spawning the improvement checker");
 
-        Self { requests, outcomes }
+        Self {
+            requests,
+            outcomes,
+            cancelled: Arc::default(),
+        }
     }
 
-    pub fn submit(&self, generation: u64, text: String) {
-        let _ = self.requests.send(Request { generation, text });
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub fn submit(&mut self, generation: u64, text: String, config: Config) {
+        self.cancel();
+        self.cancelled = Arc::default();
+        let _ = self.requests.send(Request {
+            generation,
+            text,
+            config,
+            cancelled: self.cancelled.clone(),
+        });
     }
 
     pub fn try_recv(&self) -> Option<Outcome> {
@@ -120,10 +142,10 @@ fn local_loop(rx: Receiver<Request>, model: [Sender<Request>; 2], out: Sender<Ou
     let mut local: Option<Local> = None;
     while let Ok(first) = rx.recv() {
         let request = newest(first, &rx);
-        // Read per request, like Flow reads its style per dictation: a word
-        // added or a switch flipped applies on the next pause, not the next
-        // launch. The files are a few hundred bytes.
-        let config = Config::load().unwrap_or_default();
+        if request.cancelled.load(Ordering::Acquire) {
+            continue;
+        }
+        let config = &request.config;
         let wanted = config.harper_dialect();
         if dialect != Some(wanted) {
             local = Some(Local::new(wanted));
@@ -136,7 +158,10 @@ fn local_loop(rx: Receiver<Request>, model: [Sender<Request>; 2], out: Sender<Ou
             generation: request.generation,
             fixes,
         });
-        if config.ai && config.openrouter_key.is_some() {
+        if config.ai
+            && config.openrouter_key.is_some()
+            && !request.cancelled.load(Ordering::Acquire)
+        {
             for pass in &model {
                 let _ = pass.send(request.clone());
             }
@@ -147,107 +172,40 @@ fn local_loop(rx: Receiver<Request>, model: [Sender<Request>; 2], out: Sender<Ou
 fn model_loop(pass: Pass, rx: Receiver<Request>, out: Sender<Outcome>) {
     let mut cache: HashMap<String, Vec<Fix>> = HashMap::new();
     let mut cached_dialect = String::new();
-    let mut pending: Option<Request> = None;
-    loop {
-        let first = match pending.take() {
-            Some(request) => request,
-            None => match rx.recv() {
-                Ok(request) => request,
-                Err(_) => return,
-            },
-        };
+    while let Ok(first) = rx.recv() {
         let request = newest(first, &rx);
-        let config = Config::load().unwrap_or_default();
-        let Some(key) = config.openrouter_key.clone().filter(|_| config.ai) else {
+        let config = &request.config;
+        let Some(key) = config.openrouter_key.as_deref().filter(|_| config.ai) else {
             continue;
         };
-        // An answer is only as good as the spelling it was asked in.
         if config.dialect != cached_dialect {
             cache.clear();
-            cached_dialect = config.dialect.clone();
+            cached_dialect.clone_from(&config.dialect);
         }
-        let dialect = config.dialect.as_str();
-
-        // The cache is keyed by exactly what was asked.
-        let pieces = asked(&request.text);
-        let missing: Vec<&str> = pieces
-            .iter()
-            .map(|(_, p)| p.as_str())
-            .filter(|p| !cache.contains_key(*p))
-            .collect();
-
-        let mut failure = None;
-        for batch in missing.chunks(PARALLEL) {
-            let answers: Vec<(String, anyhow::Result<Vec<Fix>>)> = std::thread::scope(|scope| {
-                let handles: Vec<_> = batch
-                    .iter()
-                    .map(|p| {
-                        let key = &key;
-                        scope.spawn(move || {
-                            let answer = match pass {
-                                Pass::Correct => ai::check(key, p, dialect),
-                                Pass::Improve => improve::check(key, p),
-                            };
-                            (p.to_string(), answer)
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().expect("checker"))
-                    .collect()
-            });
-            for (paragraph, answer) in answers {
-                match answer {
-                    Ok(fixes) => {
-                        if cache.len() >= CACHE_LIMIT {
-                            cache.clear();
-                        }
-                        cache.insert(paragraph, fixes);
-                    }
-                    Err(err) => failure = Some(err.to_string()),
-                }
+        let generation = request.generation;
+        let result = resolve(
+            &request.text,
+            &mut cache,
+            &request.cancelled,
+            |paragraph| match pass {
+                Pass::Correct => ai::check(key, paragraph, &config.dialect),
+                Pass::Improve => improve::check(key, paragraph),
+            },
+        );
+        let fixes = match result {
+            None => continue,
+            Some(Ok(fixes)) => fixes,
+            Some(Err(err)) => {
+                let reason = err.to_string();
+                let _ = out.send(match pass {
+                    Pass::Correct => Outcome::AiFailed { generation, reason },
+                    Pass::Improve => Outcome::ImproveFailed { generation, reason },
+                });
+                continue;
             }
-            // Newer text arrived while this batch was out: answer that instead.
-            // What was fetched stays cached, so the work is not lost.
-            match rx.try_recv() {
-                Ok(next) => {
-                    pending = Some(next);
-                    break;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => return,
-            }
-        }
-        if pending.is_some() {
-            continue;
-        }
-        // A failure is the answer: followed by an empty answer, as it once
-        // was, the app took the model as having found nothing and never
-        // fell back to Harper - out of credits, nothing was underlined at
-        // all. What did come back stays cached for the next ask.
-        if let Some(reason) = failure {
-            let generation = request.generation;
-            let _ = out.send(match pass {
-                Pass::Correct => Outcome::AiFailed { generation, reason },
-                Pass::Improve => Outcome::ImproveFailed { generation, reason },
-            });
-            continue;
-        }
-
-        let mut fixes = Vec::new();
-        for (offset, paragraph) in &pieces {
-            if let Some(found) = cache.get(paragraph) {
-                fixes.extend(found.iter().cloned().map(|mut fix| {
-                    fix.start += offset;
-                    fix.end += offset;
-                    fix
-                }));
-            }
-        }
+        };
         let fixes = protect::keep(&request.text, fixes);
         let fixes = protect::keep_known(&request.text, fixes, &config::dictionary());
-        let generation = request.generation;
         let _ = out.send(match pass {
             Pass::Correct => Outcome::Ai { generation, fixes },
             Pass::Improve => Outcome::Improve { generation, fixes },
@@ -255,20 +213,92 @@ fn model_loop(pass: Pass, rx: Receiver<Request>, out: Sender<Outcome>) {
     }
 }
 
+fn resolve(
+    text: &str,
+    cache: &mut HashMap<String, Vec<Fix>>,
+    cancelled: &AtomicBool,
+    ask: impl Fn(&str) -> anyhow::Result<Vec<Fix>> + Sync,
+) -> Option<anyhow::Result<Vec<Fix>>> {
+    let active = || !cancelled.load(Ordering::Acquire);
+    if !active() {
+        return None;
+    }
+    let pieces = asked(text);
+    let mut seen = HashSet::new();
+    let missing: Vec<_> = pieces
+        .iter()
+        .map(|(_, p)| p.as_str())
+        .filter(|p| !cache.contains_key(*p) && seen.insert(*p))
+        .collect();
+    // A cache eviction must never remove a result needed by this document.
+    let mut fresh = HashMap::new();
+    let mut failure = None;
+    for batch in missing.chunks(PARALLEL) {
+        if !active() {
+            return None;
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|&p| {
+                    let ask = &ask;
+                    scope.spawn(move || active().then(|| (p, ask(p))))
+                })
+                .collect();
+            for handle in handles {
+                if let Some((paragraph, result)) = handle.join().expect("checker") {
+                    match result {
+                        Ok(fixes) => {
+                            fresh.insert(paragraph, fixes);
+                        }
+                        Err(err) => failure = Some(err),
+                    }
+                }
+            }
+        });
+        if failure.is_some() {
+            break;
+        }
+    }
+    if !active() {
+        return None;
+    }
+    let mut fixes = Vec::new();
+    if failure.is_none() {
+        for (offset, paragraph) in &pieces {
+            let found = fresh
+                .get(paragraph.as_str())
+                .or_else(|| cache.get(paragraph))
+                .expect("each unique paragraph was checked");
+            fixes.extend(found.iter().cloned().map(|mut fix| {
+                fix.start += offset;
+                fix.end += offset;
+                fix
+            }));
+        }
+    }
+    if cache.len() + fresh.len() > CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.extend(
+        fresh
+            .into_iter()
+            .take(CACHE_LIMIT)
+            .map(|(p, f)| (p.to_owned(), f)),
+    );
+    Some(failure.map_or(Ok(fixes), Err))
+}
+
 /// What the model is asked for `text`: each paragraph with the char offset
 /// it starts at, and its line break when it has one, which is how the model
 /// knows it is finished (see `ai::FINISHED`).
 pub fn asked(text: &str) -> Vec<(usize, String)> {
-    paragraphs(text)
-        .into_iter()
-        .map(|(offset, line)| {
-            let next = text.chars().nth(offset + line.chars().count());
-            let asked = if next == Some('\n') {
-                format!("{line}\n")
-            } else {
-                line.to_string()
-            };
-            (offset, asked)
+    let mut offset = 0;
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let start = offset;
+            offset += line.chars().count();
+            (!protect::blank(line)).then(|| (start, line.to_owned()))
         })
         .collect()
 }
@@ -297,5 +327,56 @@ mod tests {
         assert_eq!(parts, vec![(0, "é one"), (7, "two")]);
         let second: String = text.chars().skip(7).collect();
         assert_eq!(second, "two");
+    }
+
+    #[test]
+    fn cache_rollover_preserves_every_offset_and_deduplicates_misses() {
+        use std::sync::atomic::AtomicUsize;
+        let calls = AtomicUsize::new(0);
+        let mut cache = HashMap::new();
+        let check = |_: &str| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(vec![Fix {
+                start: 0,
+                end: 1,
+                replacement: "I".into(),
+                source: crate::Source::Ai,
+                kind: crate::Kind::Correctness,
+                message: String::new(),
+            }])
+        };
+        let active = AtomicBool::new(false);
+        let mut text = "i repeat\ni repeat\n".to_owned();
+        for i in 0..CACHE_LIMIT {
+            text.push_str(&format!("i {i}\n"));
+        }
+        let fixes = resolve(&text, &mut cache, &active, check).unwrap().unwrap();
+        assert_eq!(fixes.len(), CACHE_LIMIT + 2);
+        assert_eq!(calls.load(Ordering::Relaxed), CACHE_LIMIT + 1);
+        assert!(fixes.iter().all(|f| f.original(&text) == "i"));
+        let old = cache.keys().next().unwrap().clone();
+        let fixes = resolve(&format!("{old}i new"), &mut cache, &active, check)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fixes.len(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), CACHE_LIMIT + 2);
+    }
+
+    #[test]
+    fn cancelled_requests_neither_dispatch_another_batch_nor_publish_results() {
+        use std::sync::atomic::AtomicUsize;
+        let calls = AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let mut cache = HashMap::new();
+        let run = |_: &str| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            stop.store(true, Ordering::Release);
+            Ok(Vec::new())
+        };
+        for _ in 0..2 {
+            assert!(resolve("a\nb\nc\nd\ne\nf\n", &mut cache, &stop, run).is_none());
+        }
+        assert!((1..=PARALLEL).contains(&calls.load(Ordering::Relaxed)));
+        assert!(cache.is_empty());
     }
 }
