@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test_bin=$(cargo test --locked --bin squiggle --no-run --message-format=json |
+  python3 -c 'import json,sys
+for row in map(json.loads,sys.stdin):
+    if row.get("executable") and row["profile"]["test"]:
+        print(row["executable"])')
+exec python3 scripts/lab/session.py "$test_bin"

@@ -9,6 +9,8 @@ mod font;
 mod host;
 mod hypr;
 mod key;
+#[cfg(test)]
+mod lab;
 mod overlay;
 mod tray;
 
