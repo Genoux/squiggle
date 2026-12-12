@@ -84,6 +84,12 @@ const ORPHAN: usize = usize::MAX;
 /// being typed. Editing just before it brings the suggestion back.
 type Dismissal = (String, String, String);
 
+struct Accepted<F: Field> {
+    field: F::Handle,
+    key: Dismissal,
+    at: Instant,
+}
+
 /// What the menu shows. Drawn again only when it differs from the last
 /// one drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +137,8 @@ pub struct Engine<H: Host, O: Overlay> {
     left_at: Option<Instant>,
     /// The fix the card is showing.
     card_for: Option<usize>,
+    card_tag: usize,
+    preview: Vec<Fix>,
     /// The open card's fix and the word it hangs from. Kept so the card
     /// survives the fix list being rebuilt under it (the model's answer
     /// arriving), and so the corridor knows where the word is.
@@ -145,10 +153,10 @@ pub struct Engine<H: Host, O: Overlay> {
     card_stale: Option<Rect>,
     /// The field's text before the last accepted fix, what it should read
     /// after, and when it was accepted; see `audit`.
-    expecting: Option<(String, String, Instant)>,
+    expecting: Option<accept::Pending>,
     /// Fixes accepted in the last `ACCEPTED_FOR`, by the same key as a
     /// dismissal, and when. None of them is offered or written again.
-    accepted: Vec<(Dismissal, Instant)>,
+    accepted: Vec<Accepted<H::Field>>,
     /// Unanswered accessibility questions in a row; see `GRACE`.
     misses: u32,
     /// When the current text was sent to be checked.
@@ -206,6 +214,8 @@ impl<H: Host, O: Overlay> Engine<H, O> {
             hovering: None,
             left_at: None,
             card_for: None,
+            card_tag: 0,
+            preview: Vec::new(),
             card_fix: None,
             card_words: None,
             card_word: None,
@@ -279,44 +289,51 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         }
     }
 
-    /// What clicking a row of the card does. `tagged` is the index the row
-    /// was drawn with, which only matters when the card shows nothing.
+    /// A queued click can outlive the preview that produced it.
     pub fn act(&mut self, action: Action, tagged: usize) {
+        if matches!(
+            action,
+            Action::Accept
+                | Action::Dismiss
+                | Action::Learn
+                | Action::AcceptSentence
+                | Action::DismissSentence
+        ) && (self.card_for.is_none() || tagged != self.card_tag || self.card_stale.is_some())
+        {
+            return;
+        }
         match action {
-            Action::Accept => self.accept_shown(tagged),
-            Action::Dismiss => self.dismiss_shown(tagged),
-            Action::Learn => self.learn_shown(tagged),
-            Action::AcceptSentence => self.accept_group(tagged),
-            Action::DismissSentence => self.dismiss_group(tagged),
+            Action::Accept => self.accept_shown(),
+            Action::Dismiss => self.dismiss_shown(),
+            Action::Learn => self.learn_shown(),
+            Action::AcceptSentence => self.accept_group(),
+            Action::DismissSentence => self.dismiss_group(),
             Action::More => self.overlay.toggle_menu(),
             Action::OffHere => self.off_here(),
             Action::PauseHour => self.pause(PAUSE_FOR),
         }
     }
 
-    fn accept_shown(&mut self, tagged: usize) {
-        let Some(fix) = self.shown_fix(tagged) else {
+    fn accept_shown(&mut self) {
+        let Some(fix) = self.card_fix.clone() else {
             return;
         };
-        if let Some(word) = self.card_word {
-            self.flashing = Some((vec![word], Instant::now()));
-        }
         self.accept_fix(&fix);
     }
 
-    fn dismiss_shown(&mut self, tagged: usize) {
-        if let Some(fix) = self.shown_fix(tagged) {
+    fn dismiss_shown(&mut self) {
+        if let Some(fix) = self.card_fix.clone() {
             self.dismissed.insert(dismissal(&self.text, &fix));
         }
         self.hide_card();
         self.refilter();
     }
 
-    fn learn_shown(&mut self, tagged: usize) {
-        if let Some(fix) = self.shown_fix(tagged) {
+    fn learn_shown(&mut self) {
+        if let Some(fix) = self.card_fix.clone() {
             let word = fix.original(&self.text);
             if let Err(err) = config::add_to_dictionary(&word) {
-                note!("adding {word:?} to the dictionary: {err:#}");
+                note!("adding to the dictionary failed: {err:#}");
             }
             self.dismissed.insert(dismissal(&self.text, &fix));
         }
@@ -326,24 +343,14 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         self.recheck();
     }
 
-    fn accept_group(&mut self, tagged: usize) {
-        let index = self.showing(tagged);
-        let indices: Vec<usize> = self.group(index).into_iter().map(|(i, _)| i).collect();
-        if indices.is_empty() {
-            // The card outlived its fixes (see `ORPHAN`): take the one shown.
-            if let Some(fix) = self.shown_fix(tagged) {
-                self.accept_fix(&fix);
-            }
-            return;
-        }
-        self.flash(&indices);
-        self.accept_fixes(&indices);
+    fn accept_group(&mut self) {
+        let fixes = self.preview.clone();
+        self.accept_fixes(&fixes);
     }
 
-    fn dismiss_group(&mut self, tagged: usize) {
-        let index = self.showing(tagged);
-        for (_, fix) in self.group(index) {
-            self.dismissed.insert(dismissal(&self.text, &fix));
+    fn dismiss_group(&mut self) {
+        for fix in &self.preview {
+            self.dismissed.insert(dismissal(&self.text, fix));
         }
         self.hide_card();
         self.refilter();
@@ -525,7 +532,7 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     /// answer that focus is on something else is, at once.
     fn follow_focus(&mut self) -> bool {
         match self.host.focus(self.field.as_ref()) {
-            Focus::Same => self.misses = 0,
+            Focus::Same => {}
             Focus::Field(field) => {
                 self.reset();
                 let place = field.place();
@@ -602,7 +609,9 @@ impl<H: Host, O: Overlay> Engine<H, O> {
 
     /// Takes what the checker answered; false when there is nothing to draw.
     fn take_answers(&mut self) -> bool {
-        let mut changed = self.drain_outcomes();
+        let count = self.accepted.len();
+        self.expire_accepts();
+        let mut changed = self.drain_outcomes() || count != self.accepted.len();
         // The model is late or failing: show what Harper found, once.
         let late = self.submitted && self.submitted_at.elapsed() >= MODEL_LATE;
         if !self.ai_current && !self.fell_back && (late || self.ai_error.is_some()) {
@@ -613,6 +622,7 @@ impl<H: Host, O: Overlay> Engine<H, O> {
             self.refilter();
         }
         if self.fixes.is_empty() {
+            self.misses = 0;
             self.overlay.hide_marks();
             self.hold_orphan();
             return false;
@@ -725,10 +735,11 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         // report the text the fix wrote - Slack did - and until it does, the
         // old text still holds the fix: offered again and accepted again,
         // "new" got two commas.
+        self.expire_accepts();
         let text = &self.text;
         let fresh = |fix: &Fix| {
             let key = dismissal(text, fix);
-            !self.dismissed.contains(&key) && !self.accepted.iter().any(|(was, _)| *was == key)
+            !self.dismissed.contains(&key) && !self.was_accepted(&key)
         };
         let mut fixes: Vec<Fix> = self
             .shown_fixes()

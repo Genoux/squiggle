@@ -18,6 +18,9 @@ struct FakeField {
     text: Rc<RefCell<String>>,
     /// Its label: empty, and it cannot be known again after a restart.
     label: &'static str,
+    missing_frame: bool,
+    needs_paste: bool,
+    lost_focus: bool,
 }
 
 impl PartialEq for FakeField {
@@ -43,12 +46,15 @@ impl Field for FakeField {
         )
     }
 
+    fn focused(&self) -> bool {
+        !self.lost_focus
+    }
     fn value(&self) -> Option<String> {
         Some(self.text.borrow().clone())
     }
 
     fn visible_frame(&self) -> Option<Rect> {
-        Some(FIELD)
+        (!self.missing_frame).then_some(FIELD)
     }
 
     fn bounds(&self, start: usize, len: usize) -> Option<Rect> {
@@ -65,6 +71,9 @@ impl Field for FakeField {
     }
 
     fn replace(&self, start: usize, len: usize, text: &str, _: &str, _: &str) -> Write {
+        if self.needs_paste {
+            return Write::Ignored;
+        }
         let chars: Vec<char> = self.text.borrow().chars().collect();
         let rewritten: String = chars[..start]
             .iter()
@@ -81,7 +90,7 @@ struct NoPaste;
 
 impl Paste for NoPaste {
     fn stage(&self, _text: &str) -> Result<(), Refusal> {
-        Ok(())
+        Err("the clipboard could not be saved")
     }
 
     fn send(&self) -> Result<(), Refusal> {
@@ -149,8 +158,9 @@ impl Host for FakeHost {
         &NoPaste
     }
 
-    fn undo(&self) {
+    fn undo(&self) -> bool {
         self.undos.set(self.undos.get() + 1);
+        true
     }
 
     fn clock(&self, _at: Instant) -> String {
@@ -242,6 +252,9 @@ fn rig_labelled(config: Config, trusted: bool, label: &'static str) -> Rig {
         field: FakeField {
             text: text.clone(),
             label,
+            missing_frame: false,
+            needs_paste: false,
+            lost_focus: false,
         },
         config,
         trusted,
@@ -332,7 +345,7 @@ fn hovering_a_word_opens_its_card_and_leaving_the_corridor_closes_it() {
     {
         let drawn = rig.drawn.borrow();
         let (index, card, word) = drawn.card.as_ref().expect("card opened");
-        assert_eq!(*index, 0);
+        assert_eq!(*index, rig.engine.card_tag);
         assert_eq!(*word, WORD);
         assert_eq!(card.title, "Correct your spelling");
         assert!(card.bits.contains(&Bit::New("Paris".into())));
@@ -361,7 +374,7 @@ fn accepting_from_the_card_writes_the_fix_into_the_field() {
     std::thread::sleep(HOVER + Duration::from_millis(10));
     rig.engine.tick();
 
-    rig.engine.act(Action::Accept, 0);
+    rig.engine.act(Action::Accept, rig.engine.card_tag);
 
     assert_eq!(*rig.text.borrow(), "i went to Paris");
     assert!(rig.drawn.borrow().card.is_none());
@@ -369,7 +382,7 @@ fn accepting_from_the_card_writes_the_fix_into_the_field() {
         rig.engine
             .expecting
             .as_ref()
-            .map(|(_, after, _)| after.as_str()),
+            .map(|pending| pending.expected.as_str()),
         Some("i went to Paris")
     );
 }
@@ -383,7 +396,7 @@ fn dismissing_hides_the_fix_for_good() {
     rig.engine.tick();
     rig.engine.local = rig.engine.fixes.clone();
 
-    rig.engine.act(Action::Dismiss, 0);
+    rig.engine.act(Action::Dismiss, rig.engine.card_tag);
 
     assert!(rig.engine.fixes.is_empty());
     assert_eq!(*rig.text.borrow(), TEXT);
@@ -637,7 +650,7 @@ fn a_card_is_redrawn_in_place_when_the_same_words_get_a_new_replacement() {
 fn a_fix_that_eats_the_text_is_undone_once_the_app_has_settled() {
     let mut rig = rig(local_only(), true);
     open_card(&mut rig);
-    rig.engine.act(Action::Accept, 0);
+    rig.engine.act(Action::Accept, rig.engine.card_tag);
     assert_eq!(*rig.text.borrow(), "i went to Paris");
 
     *rig.text.borrow_mut() = "ok".into();
@@ -684,7 +697,7 @@ fn adding_a_word_to_the_dictionary_checks_the_text_again() {
     let submitted_before = rig.engine.submitted_at;
     assert!(rig.engine.submitted);
 
-    rig.engine.act(Action::Learn, 0);
+    rig.engine.act(Action::Learn, rig.engine.card_tag);
     assert!(!rig.engine.submitted);
 
     rig.engine.tick();
@@ -697,7 +710,7 @@ fn a_second_accept_is_ignored_while_the_first_is_pending() {
     let mut rig = rig(local_only(), true);
     open_card(&mut rig);
     let fix = rig.engine.fixes[0].clone();
-    rig.engine.act(Action::Accept, 0);
+    rig.engine.act(Action::Accept, rig.engine.card_tag);
     assert_eq!(*rig.text.borrow(), "i went to Paris");
 
     *rig.text.borrow_mut() = TEXT.into();
@@ -734,7 +747,7 @@ fn an_orphaned_card_is_not_accepted_at_offsets_that_moved() {
     let moved = "i went to xparis";
     *rig.text.borrow_mut() = moved.into();
     rig.engine.text = moved.into();
-    rig.engine.act(Action::Accept, 0);
+    rig.engine.act(Action::Accept, rig.engine.card_tag);
 
     assert_eq!(*rig.text.borrow(), moved);
     assert!(rig.engine.expecting.is_none());
@@ -754,14 +767,14 @@ fn an_accepted_fix_is_not_offered_again_before_the_app_shows_the_change() {
     rig.engine.local = rig.engine.fixes.clone();
     let fix = rig.engine.fixes[0].clone();
 
-    rig.engine.act(Action::Accept, 0);
+    rig.engine.act(Action::Accept, rig.engine.card_tag);
     assert!(rig.engine.fixes.is_empty());
 
     // The app still reports the old text, and the checker the old fix.
     *rig.text.borrow_mut() = TEXT.into();
     rig.engine.refilter();
     assert!(rig.engine.fixes.is_empty());
-    assert!(rig.engine.was_accepted(&fix));
+    assert!(rig.engine.was_accepted(&dismissal(TEXT, &fix)));
 }
 
 #[test]
@@ -850,3 +863,5 @@ fn focus_going_elsewhere_hides_the_underlines_at_once() {
     assert!(rig.engine.field.is_none());
     assert_eq!(rig.drawn.borrow().hidden_marks, hidden + 1);
 }
+
+mod reliability;

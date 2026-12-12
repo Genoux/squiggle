@@ -1,176 +1,208 @@
-//! Applying fixes to the field, and checking afterwards that the field holds
-//! what it should.
-
-use super::{ACCEPTED_FOR, Engine, dismissal};
+use super::{ACCEPTED_FOR, Accepted, Dismissal, Engine, dismissal};
+use crate::surface::card::card;
 use crate::surface::write::{self, Refusal};
-use crate::surface::{Host, Overlay, Rect};
+use crate::surface::{Field, Focus, Host, Overlay};
 use squiggle_core::Fix;
 use std::time::{Duration, Instant};
 
-/// How long an accepted fix may still be on its way into the field. A second
-/// accept inside it is made against text the first has already moved: two
-/// were seen to land on each other.
 const PENDING: Duration = Duration::from_secs(1);
+const SETTLED: Duration = Duration::from_millis(250);
+const LOST: usize = 10;
 
-const ALREADY_ACCEPTED: Refusal = "already accepted; the app has not shown the change yet";
+pub(super) struct Pending {
+    before: String,
+    pub(super) expected: String,
+    pub(super) at: Instant,
+    started: Instant,
+    short: Option<String>,
+    undo_sent: bool,
+}
 
 pub(super) fn accept_pending(accepted_at: Option<Instant>, now: Instant) -> bool {
     accepted_at.is_some_and(|at| now.saturating_duration_since(at) < PENDING)
 }
 
-/// Whether `fix`'s range of `text` no longer reads the words its card showed.
 pub(super) fn words_moved(text: &str, fix: &Fix, words: &str) -> bool {
     fix.original(text) != words
 }
 
 impl<H: Host, O: Overlay> Engine<H, O> {
-    fn accept_in_flight(&self) -> bool {
-        let accepted_at = self.expecting.as_ref().map(|(_, _, at)| *at);
-        accept_pending(accepted_at, Instant::now())
-    }
-
-    /// Starts the glow on the words about to be accepted.
-    pub(super) fn flash(&mut self, indices: &[usize]) {
-        let rects: Vec<Rect> = self
-            .words
-            .iter()
-            .filter(|(i, _)| indices.contains(i))
-            .map(|(_, rect)| *rect)
-            .collect();
-        if !rects.is_empty() {
-            self.flashing = Some((rects, Instant::now()));
-        }
-    }
-
-    /// One fix, through Accessibility if the app honours it and as a paste over a
-    /// selection if it does not.
-    ///
-    /// A card that outlived its fix (`ORPHAN`) is accepted only while its
-    /// range still reads the words it showed: offsets of text that moved on
-    /// select other words.
     pub(super) fn accept_fix(&mut self, fix: &Fix) {
-        if self.accept_in_flight() {
-            return;
-        }
-        let moved = self
+        if self
             .card_words
             .as_deref()
-            .is_some_and(|words| words_moved(&self.text, fix, words));
-        self.hide_card();
-        if moved {
-            return self.refused("the card's words moved");
-        }
-        if self.was_accepted(fix) {
-            return self.refused(ALREADY_ACCEPTED);
-        }
-        let fix = fix.clone();
-        let Some(field) = &self.field else {
+            .is_some_and(|words| words_moved(&self.text, fix, words))
+        {
+            self.hide_card();
             return;
-        };
-        let expected = match write::one(field, &self.text, &fix, self.host.clipboard()) {
-            Ok(expected) => expected,
-            Err(why) => return self.refused(why),
-        };
-        self.remember(std::slice::from_ref(&fix));
-        self.expecting = Some((self.text.clone(), expected, Instant::now()));
+        }
+        self.accept_fixes(std::slice::from_ref(fix));
     }
 
-    /// Several fixes at once, back to front so each write leaves the offsets of
-    /// the rest valid. If the app refuses direct writes, the span they cover is
-    /// pasted once, corrected, over a selection of the same span - a paste per
-    /// fix would race the clipboard, and a select-all would reformat text the
-    /// user never asked to touch.
-    pub(super) fn accept_fixes(&mut self, indices: &[usize]) {
-        if self.field.is_none() || self.accept_in_flight() {
+    pub(super) fn accept_fixes(&mut self, fixes: &[Fix]) {
+        if fixes.is_empty() || accept_pending(self.expecting.as_ref().map(|p| p.at), Instant::now())
+        {
             return;
         }
-        let fixes: Vec<Fix> = indices
+        if fixes
             .iter()
-            .filter_map(|i| self.fixes.get(*i).cloned())
+            .any(|f| self.was_accepted(&dismissal(&self.text, f)))
+        {
+            self.hide_card();
+            return;
+        }
+        let Some(field) = &self.field else { return };
+        let started = Instant::now();
+        let result = match fixes {
+            [fix] => write::one(field, &self.text, fix, self.host.clipboard()),
+            _ => write::many(field, &self.text, fixes, self.host.clipboard()),
+        };
+        let expected = match result {
+            Ok(expected) => expected,
+            Err(why) => return self.refused(why, started),
+        };
+        let at = Instant::now();
+        let rects: Vec<_> = self
+            .words
+            .iter()
+            .filter_map(|(index, rect)| {
+                self.fixes
+                    .get(*index)
+                    .filter(|f| fixes.contains(f))
+                    .map(|_| *rect)
+            })
             .collect();
-        if fixes.is_empty() {
-            return;
-        }
-        self.hide_card();
-        if fixes.iter().any(|fix| self.was_accepted(fix)) {
-            return self.refused(ALREADY_ACCEPTED);
-        }
-        let Some(field) = &self.field else {
-            return;
-        };
-        let text = self.text.clone();
-        let corrected = match write::many(field, &text, &fixes, self.host.clipboard()) {
-            Ok(corrected) => corrected,
-            Err(why) => return self.refused(why),
-        };
-        self.remember(&fixes);
-        self.expecting = Some((text, corrected, Instant::now()));
-    }
-
-    /// After an accepted fix the field should read as expected within a second.
-    /// A correction that ate the user's text is the worst thing Squiggle can do:
-    /// a field that changed and is still `LOST` or more characters shorter than
-    /// both what it held and what it should hold, once the app has had
-    /// `SETTLED` to finish the paste, is taken back with ⌘Z. A sentence replaced
-    /// by one word happened twice; typing in that second cannot remove that
-    /// much, and a paste that is only slow leaves the field as it was. Any
-    /// other mismatch is logged with its size.
-    pub(super) fn audit(&mut self) {
-        const LOST: usize = 10;
-        const SETTLED: Duration = Duration::from_millis(250);
-        let Some((before, expected, at)) = &self.expecting else {
-            return;
-        };
-        if self.text == *expected {
-            self.expecting = None;
-            return;
-        }
-        let (got, want) = (self.text.chars().count(), expected.chars().count());
-        let had = before.chars().count();
-        let wrote = self.text != *before;
-        if at.elapsed() >= SETTLED && wrote && got + LOST <= want.min(had) {
-            note!(
-                "after a fix in {} the field holds {got} chars, expected {want}; undone",
-                self.in_front()
-            );
-            self.host.undo();
-            self.expecting = None;
-        } else if at.elapsed() >= Duration::from_secs(1) {
-            note!(
-                "after a fix in {} the field holds {got} chars, expected {want}",
-                self.in_front()
-            );
-            self.expecting = None;
-        }
-    }
-
-    /// Notes accepted fixes and takes them off the page at once, without
-    /// waiting for the app to report the new text.
-    fn remember(&mut self, fixes: &[Fix]) {
-        let now = Instant::now();
-        self.accepted.retain(|(_, at)| at.elapsed() < ACCEPTED_FOR);
         for fix in fixes {
-            self.accepted.push((dismissal(&self.text, fix), now));
+            self.accepted.push(Accepted {
+                field: field.handle(),
+                key: dismissal(&self.text, fix),
+                at,
+            });
         }
+        self.flashing = (!rects.is_empty()).then_some((rects, at));
+        self.hide_card();
+        self.expecting = Some(Pending {
+            before: self.text.clone(),
+            expected,
+            at,
+            started,
+            short: None,
+            undo_sent: false,
+        });
         self.refilter();
     }
 
-    /// Whether `fix` was accepted in the last `ACCEPTED_FOR`.
-    pub(super) fn was_accepted(&self, fix: &Fix) -> bool {
-        let key = dismissal(&self.text, fix);
+    pub(super) fn audit(&mut self) {
+        let Some(mut pending) = self.expecting.take() else {
+            return;
+        };
+        let unchanged = self.text == pending.before;
+        let elapsed = pending.started.elapsed().as_millis();
+        if pending.undo_sent {
+            if unchanged || pending.at.elapsed() >= PENDING {
+                note!(
+                    "undo in {}: verified={unchanged}, {elapsed}ms",
+                    self.in_front()
+                );
+            } else {
+                self.expecting = Some(pending);
+            }
+            return;
+        }
+        if self.text == pending.expected {
+            note!("fix verified in {} after {elapsed}ms", self.in_front());
+            return;
+        }
+        if pending.at.elapsed() >= PENDING {
+            note!(
+                "fix unconfirmed in {} after {elapsed}ms: unchanged={unchanged}, got {} chars, expected {}",
+                self.in_front(),
+                self.text.chars().count(),
+                pending.expected.chars().count()
+            );
+            return;
+        }
+        // Sending a chat message clears the composer. Undo there can restore a sent message.
+        let short = !unchanged
+            && !squiggle_core::protect::blank(&self.text)
+            && self.text.chars().count() + LOST
+                <= pending
+                    .before
+                    .chars()
+                    .count()
+                    .min(pending.expected.chars().count());
+        if short && pending.at.elapsed() >= SETTLED && pending.short.as_ref() == Some(&self.text) {
+            let Some(field) = self.field.as_ref() else {
+                return;
+            };
+            if field.value().as_ref() != Some(&self.text)
+                || !matches!(self.host.focus(Some(field)), Focus::Same)
+                || !field.focused()
+                || pending.at.elapsed() >= PENDING
+            {
+                note!("undo skipped: field changed or deadline expired");
+                return;
+            }
+            let sent = self.host.undo();
+            note!(
+                "undo attempted in {} after {elapsed}ms: sent={sent}",
+                self.in_front()
+            );
+            if !sent {
+                return;
+            }
+            pending.undo_sent = true;
+            pending.at = Instant::now();
+        }
+        pending.short = short.then(|| self.text.clone());
+        self.expecting = Some(pending);
+    }
+
+    pub(super) fn expire_accepts(&mut self) {
         self.accepted
-            .iter()
-            .any(|(was, at)| *was == key && at.elapsed() < ACCEPTED_FOR)
+            .retain(|entry| entry.at.elapsed() < ACCEPTED_FOR);
     }
 
-    /// A fix not applied, and why. Logged: losing the user's text is the one
-    /// thing a correction must never do, so when in doubt nothing is written.
-    fn refused(&self, why: Refusal) {
-        note!("fix not applied in {}: {why}", self.in_front());
+    pub(super) fn was_accepted(&self, key: &Dismissal) -> bool {
+        self.accepted.iter().any(|entry| {
+            entry.key == *key
+                && entry.at.elapsed() < ACCEPTED_FOR
+                && self
+                    .field
+                    .as_ref()
+                    .is_some_and(|field| field.handle() == entry.field)
+        })
     }
 
-    /// The app in front, for the log: a fix that goes wrong in one app and not
-    /// another is the first thing to know.
+    fn refused(&mut self, why: Refusal, started: Instant) {
+        let unchanged = self.field.as_ref().and_then(Field::value).as_ref() == Some(&self.text);
+        note!(
+            "fix not applied in {}: {why} ({}ms, unchanged={unchanged})",
+            self.in_front(),
+            started.elapsed().as_millis()
+        );
+        let title = match why {
+            "the clipboard could not be saved" => "Clipboard busy. Try again.",
+            "a paste is already in flight"
+            | "the clipboard did not take the text"
+            | "the app did not confirm the selection"
+            | "the selection moved before the paste" => "Couldn’t apply. Try again.",
+            _ => return self.hide_card(),
+        };
+        let (Some(index), Some(word)) = (self.card_for, self.card_word) else {
+            return;
+        };
+        if !unchanged || !matches!(self.host.focus(self.field.as_ref()), Focus::Same) {
+            return self.hide_card();
+        }
+        let Some(mut content) = card(index, &self.group(index), &self.text) else {
+            return self.hide_card();
+        };
+        content.title = title.into();
+        self.card_tag = self.card_tag.wrapping_add(1);
+        self.overlay.show_card(self.card_tag, &content, word);
+    }
+
     fn in_front(&self) -> String {
         self.host.front().map_or_else(|| "?".into(), |(id, _)| id)
     }

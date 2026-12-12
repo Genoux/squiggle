@@ -235,7 +235,7 @@ pub fn explain_focus(
         Some(field) => (field, Via::Event),
         None => (walk(conn, window, &at, &AtomicBool::new(false))?, Via::Walk),
     };
-    if let Some(kind) = field.skipped() {
+    if let Some(kind) = field.skipped()? {
         return Err(format!("{kind}, skipped"));
     }
     Ok((field, via))
@@ -368,6 +368,7 @@ pub struct Field {
     chosen: RefCell<Option<Rc<Field>>>,
     /// Whether this is a web field, decided once; see [`Field::is_web`].
     web: OnceCell<bool>,
+    qualified_role: Cell<Option<Role>>,
     /// Set once a write was ignored: fixes are pasted from then on. A field
     /// taken as web only because it did not answer is asked again next time.
     paste_only: Cell<bool>,
@@ -416,6 +417,7 @@ impl Field {
             blocks: RefCell::new(Vec::new()),
             chosen: RefCell::new(None),
             web: OnceCell::new(),
+            qualified_role: Cell::new(None),
             paste_only: Cell::new(false),
             slow_until: Cell::new(None),
             space: Cell::new(None),
@@ -437,15 +439,21 @@ impl Field {
 
     /// What the field is, when it is never read: a password field, or one
     /// whose page says it holds no prose.
-    pub fn skipped(&self) -> Option<&'static str> {
-        if self.role() == Some(Role::PasswordText) {
-            return Some("a password field");
+    pub fn skipped(&self) -> Result<Option<&'static str>, String> {
+        match self.qualified_role.get() {
+            Some(Role::PasswordText) => return Ok(Some("a password field")),
+            None => return Err("field role unavailable".into()),
+            _ => {}
         }
-        let attributes = proxy!(self, AccessibleProxyBlocking)
-            .get_attributes()
-            .unwrap_or_default();
+        let attributes = self
+            .timed(|| proxy!(self, AccessibleProxyBlocking).get_attributes().ok())
+            .ok_or_else(|| "field attributes unavailable".to_string())?;
         let named = |key: &str| attributes.get(key).map_or("", String::as_str);
-        skip::field(named("xml-roles"), named("text-input-type"), named("class"))
+        Ok(skip::field(
+            named("xml-roles"),
+            named("text-input-type"),
+            named("class"),
+        ))
     }
 
     /// Makes `call` unless this field is cooling down, and starts the
@@ -469,11 +477,14 @@ impl Field {
         self.timed(|| {
             let object = proxy!(self, AccessibleProxyBlocking);
             let state = object.get_state().ok()?;
-            Some(
-                state.contains(State::Focused | State::Editable)
-                    && object.get_interfaces().ok()?.contains(Interface::Text)
-                    && object.get_role().ok()? != Role::DocumentWeb,
-            )
+            if !state.contains(State::Focused | State::Editable)
+                || !object.get_interfaces().ok()?.contains(Interface::Text)
+            {
+                return Some(false);
+            }
+            let role = object.get_role().ok()?;
+            self.qualified_role.set(Some(role));
+            Some(role != Role::DocumentWeb)
         })
     }
 
@@ -565,7 +576,7 @@ impl Field {
             );
             let role = above.role()?;
             ancestors.push(role);
-            if role == Role::DocumentWeb {
+            if matches!(role, Role::DocumentWeb | Role::Application) {
                 break;
             }
             node = above.parent()?;
@@ -805,8 +816,12 @@ impl surface::Field for Field {
         selected
     }
 
+    fn focused(&self) -> bool {
+        self.has_focus()
+    }
+
     fn still_selected(&self) -> bool {
-        self.selection_holds()
+        self.has_focus() && self.selection_unchanged()
     }
 
     fn deselect(&self) {

@@ -59,7 +59,7 @@ impl Field {
     /// clicks into another one in the same window, and Ctrl+V would go there.
     /// The field is asked, not the block: Chromium reports a paragraph of a
     /// focused field as not focused.
-    pub(super) fn selection_holds(&self) -> bool {
+    pub(super) fn has_focus(&self) -> bool {
         let focused = || {
             Some(
                 proxy!(self, AccessibleProxyBlocking)
@@ -68,12 +68,12 @@ impl Field {
                     .contains(State::Focused),
             )
         };
-        focused().unwrap_or(false) && self.selection_unchanged()
+        focused().unwrap_or(false)
     }
 
     /// Whether the app still reports the selection `select_range` made, here
     /// or in the block it was made in.
-    fn selection_unchanged(&self) -> bool {
+    pub(super) fn selection_unchanged(&self) -> bool {
         if let Some(block) = self.chosen.borrow().as_ref() {
             return block.selection_unchanged();
         }
@@ -137,12 +137,17 @@ impl Field {
     }
 
     fn type_over(&self, from: i32, to: i32, text: &str) -> Option<()> {
-        if to > from {
-            proxy!(self, EditableTextProxyBlocking)
-                .delete_text(from, to)
-                .ok()?;
-        }
-        self.insert(from, text)
+        replace_range(
+            || {
+                Some(
+                    from == to
+                        || proxy!(self, EditableTextProxyBlocking)
+                            .delete_text(from, to)
+                            .ok()?,
+                )
+            },
+            || self.insert(from, text),
+        )
     }
 
     fn insert(&self, at: i32, text: &str) -> Option<()> {
@@ -150,7 +155,8 @@ impl Field {
         // ATK counts `length` in bytes.
         editable
             .insert_text(at, text, i32::try_from(text.len()).ok()?)
-            .ok()?;
+            .ok()?
+            .then_some(())?;
         Some(())
     }
 
@@ -166,4 +172,26 @@ impl Field {
 /// The text between two app offsets, as Squiggle counts it.
 fn stripped(text: &TextProxyBlocking, from: i32, to: i32) -> Option<String> {
     Some(strip_padding(&text.get_text(from, to).ok()?).0)
+}
+
+fn replace_range(
+    delete: impl FnOnce() -> Option<bool>,
+    insert: impl FnOnce() -> Option<()>,
+) -> Option<()> {
+    delete()?.then_some(())?;
+    insert()
+}
+
+#[test]
+fn a_refused_delete_never_inserts_beside_the_old_word() {
+    let mut inserted = false;
+    let result = replace_range(
+        || Some(false),
+        || {
+            inserted = true;
+            Some(())
+        },
+    );
+    assert!(result.is_none());
+    assert!(!inserted);
 }

@@ -166,6 +166,9 @@ fn paste_span<F: Field>(
     // and left a stray space (`squiggle lab`, "Web list"). The app groups by
     // sentence, which never crosses a line, so this only guards an app that
     // reports its lines some other way.
+    if covered.contains('\u{fffc}') || replacement.contains('\u{fffc}') {
+        return Err("the fixes span an inline object");
+    }
     if covered.contains('\n') || replacement.contains('\n') {
         return Err("the fixes span more than one line");
     }
@@ -182,6 +185,9 @@ fn paste_span<F: Field>(
 /// Read now rather than trusted from the last tick: offsets into text that
 /// has moved on select the wrong words.
 fn unchanged<F: Field>(field: &F, text: &str) -> Result<(), Refusal> {
+    if !field.focused() {
+        return Err("the field lost focus");
+    }
     if field.value().as_deref() == Some(text) {
         Ok(())
     } else {
@@ -289,6 +295,9 @@ mod tests {
             squiggle_core::off::Place::default()
         }
 
+        fn focused(&self) -> bool {
+            true
+        }
         fn value(&self) -> Option<String> {
             Some(self.text.borrow().clone())
         }
@@ -644,5 +653,17 @@ mod tests {
     fn reading_back_returns_the_last_read_when_it_never_comes() {
         let after = read_back(|| Some("teh".into()), "the");
         assert_eq!(after.as_deref(), Some("teh"));
+    }
+
+    #[test]
+    fn a_group_paste_never_replaces_an_inline_object() {
+        let log = log();
+        let text = "teh \u{fffc} prolbem";
+        let fixes =
+            squiggle_core::protect::keep(text, vec![fix(0, 3, "the"), fix(6, 13, "problem")]);
+        assert_eq!(fixes.len(), 2);
+        let field = Fake::holding(text, &log).answering(&[Write::Ignored]);
+        assert!(many(&field, text, &fixes, &FakePaste::new(&log)).is_err());
+        assert!(log.borrow().is_empty());
     }
 }

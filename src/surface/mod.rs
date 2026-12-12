@@ -47,6 +47,7 @@ pub trait Field: PartialEq {
     /// once, when it takes focus.
     fn place(&self) -> Place;
     fn value(&self) -> Option<String>;
+    fn focused(&self) -> bool;
     /// The part of the field actually on screen.
     fn visible_frame(&self) -> Option<Rect>;
     /// Where a range is drawn. `None` and that fix is simply not drawn.
@@ -110,7 +111,7 @@ pub trait Host {
     /// The clipboard half of the paste fallback.
     fn clipboard(&self) -> &dyn Paste;
     /// Undo in the focused app: takes back a fix that went wrong.
-    fn undo(&self);
+    fn undo(&self) -> bool;
     /// The wall-clock time `at` will be, as the user's locale writes a time.
     fn clock(&self, at: Instant) -> String;
 }
