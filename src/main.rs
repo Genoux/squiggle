@@ -100,6 +100,9 @@ fn by_paragraph(
 }
 
 fn check(local_only: bool, improving: bool) -> Result<()> {
+    if local_only && improving {
+        bail!("--improve needs AI and cannot be combined with --local");
+    }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
     let config = Config::load()?;
@@ -184,6 +187,16 @@ fn clock_time(at: std::time::SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::local_time;
+
+    #[test]
+    fn local_improvements_are_refused_before_reading_input() {
+        assert!(
+            super::check(true, true)
+                .unwrap_err()
+                .to_string()
+                .contains("--local")
+        );
+    }
     #[cfg(target_os = "linux")]
     use super::{clock_time, local_time_at};
     #[cfg(target_os = "linux")]

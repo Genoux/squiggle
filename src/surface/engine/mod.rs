@@ -352,6 +352,10 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     /// Asks for the text to be checked again now, as if typing had just paused:
     /// after the dictionary changes, the underlines should follow at once.
     pub fn recheck(&mut self) {
+        self.worker.cancel();
+        self.generation += 1;
+        self.ai_current = false;
+        self.fell_back = false;
         self.submitted = false;
         self.changed_at = Instant::now() - PAUSE;
     }
@@ -439,6 +443,9 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     }
 
     pub fn reset(&mut self) {
+        self.worker.cancel();
+        self.flashing = None;
+        self.fell_back = false;
         self.field = None;
         self.here = None;
         self.here_off = false;
@@ -491,7 +498,12 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     /// Reads the settings; false when nothing should be read or drawn, with
     /// everything hidden.
     fn gate(&mut self) -> bool {
-        self.config = self.host.config();
+        let config = self.host.config();
+        if self.config != config {
+            self.config = config;
+            self.clear_ai_error();
+            self.reset();
+        }
         self.trusted = self.host.trusted();
         if self
             .paused_until
@@ -555,7 +567,8 @@ impl<H: Host, O: Overlay> Engine<H, O> {
         if !self.submitted && self.changed_at.elapsed() >= PAUSE {
             self.submitted = true;
             self.submitted_at = Instant::now();
-            self.worker.submit(self.generation, self.text.clone());
+            self.worker
+                .submit(self.generation, self.text.clone(), self.config.clone());
         }
         true
     }
@@ -564,6 +577,7 @@ impl<H: Host, O: Overlay> Engine<H, O> {
     /// across rather than cleared, so typing and accepting never make the
     /// rest flicker.
     fn follow_edit(&mut self, text: String) {
+        self.worker.cancel();
         self.local = rebase(&self.text, &text, &self.local);
         self.ai = rebase(&self.text, &text, &self.ai);
         self.improve = rebase(&self.text, &text, &self.improve);
@@ -632,10 +646,13 @@ impl<H: Host, O: Overlay> Engine<H, O> {
                     self.improve = fixes;
                     changed = true;
                 }
-                Outcome::ImproveFailed { reason, .. } => {
+                Outcome::ImproveFailed { generation, reason } if generation == self.generation => {
                     note!("improvement check failed: {reason}");
                 }
-                Outcome::AiFailed { reason, .. } if self.ai_error.as_deref() != Some(&reason) => {
+                Outcome::AiFailed { generation, reason }
+                    if generation == self.generation
+                        && self.ai_error.as_deref() != Some(&reason) =>
+                {
                     note!("model check failed: {reason}");
                     self.ai_error = Some(reason);
                 }
