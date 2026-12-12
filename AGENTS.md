@@ -127,7 +127,15 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   29/30 on awkward text, p95 1.9s, $0.15 per 1000. It has no wording
   score; read `--show` before changing the prompt.
 - The model is asked per paragraph, cached by exact paragraph text. Typing in
-  one paragraph of a long email costs one request; refocusing costs none.
+  one paragraph of a long email can reuse completed answers. In the
+  2026-12-12 audit the cache cleared before the 513th paragraph was merged.
+  Only one correction survived. Merge before evicting and ask once for each
+  identical paragraph in a check.
+- Both model passes share a cancellation flag. With twelve synthetic
+  paragraphs and the first eight calls held, pausing or disabling AI let
+  sixteen more calls start. Replayed on 2026-12-12 with a stub transport,
+  pause, AI off, key removal and field off each allowed zero further calls.
+  Discard answers already in flight when the generation is cancelled.
 - Pinned to `google/gemini-3.5-flash-lite` on `google-ai-studio`,
   reasoning low, fallbacks off, the same discipline as Flow's refiner: a
   reroute is a different machine. Chosen by the benchmark
@@ -267,6 +275,11 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   checks the text ends exactly as corrected, nothing outside a fix moves,
   and each underline left still sits on its words. Lists, emoji, French
   and neighbouring fixes all pass; the logic was never the problem.
+- `scripts/linux-lab` runs GTK and Chromium on a private Xvfb display.
+  GTK exposed EditableText but was treated as web when the ancestor walk
+  continued above the application root. The lab checks native text, a rich
+  editor's live chip, collapsed selections and the test clipboard. X11
+  substitutes for Hyprland at the shortcut and clipboard boundary.
 - `squiggle lab` audits the part that was: writing into real fields. A
   second process (`lab-host`) opens a window off screen with an AppKit
   text field, text views (one a TextEdit-style bulleted list) and a web
@@ -292,7 +305,7 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
 - `./sandbox` runs every check and writes `target/sandbox/<time>/report.md`,
   compared with the run before; it exits non-zero when a gate fails. The
   default needs no screen and costs nothing: format, clippy with warnings
-  as errors, tests, and the lab's off-screen window. `--ai` adds the
+  as errors, tests and the platform’s isolated editor lab. `--ai` adds the
   benchmark on the app's own route (about $0.04), `--models` every
   candidate, `--screen` the browser tabs and the end-to-end run, which
   take the screen for a few minutes.
@@ -303,6 +316,8 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
 - A case that errors counts against the run. The first sandbox run passed
   while WebKit had dropped its tree mid-run and most web cases never ran;
   the lab now looks for a field for 5s and reports what could not run.
+  The report once passed with a missing file or an empty array. Requested
+  reports need valid rows, results for each browser and zero unplaced marks.
 - `squiggle lab --e2e` runs a copy of the app itself (the installed one is
   stopped and restarted) with `SQUIGGLE_STATE` set, so it writes what it
   draws: each fix, its underline, the card's buttons. The lab loads text
@@ -655,11 +670,14 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   gap the old text still held the fix, it was offered 0.4s later, accepted
   again, and "new" got two commas. It replaced a log line that only noted
   "an accepted fix is offered again".
-- The last guard (`audit`): if within a second of an accept the field
-  changed and is 10+ characters shorter than both what it held and what
-  the fix should leave, ⌘Z takes it back. Typing cannot remove that much
-  in that time, and a slow paste leaves the field unchanged, so neither
-  triggers it; changing field cancels it.
+- A stalled read five seconds after an accept once sent Undo for a later
+  edit in the engine test. The one-second deadline applies before and after
+  verifying the field. Require stable nonblank text at least ten characters
+  shorter than both versions and check focus again. A cleared chat composer
+  may mean the writer just sent the message.
+- A refreshed sentence once wrote “We” while the card still offered “I”.
+  The button belongs to the whole preview. Any member change requires a new
+  click. U+FFFC separates groups because a plain paste cannot carry the chip.
 - "Correct the sentence" applies back to front so each write leaves the
   remaining offsets valid. If the app refuses direct writes, the span the
   fixes cover is pasted once, corrected - a paste per fix would race the
@@ -806,8 +824,9 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   light or dark, following the portal as the card does.
   `assets/brand/build` renders every PNG, the .ico and the tray pixels
   from the SVGs; run it after changing one and commit what it writes. The
-  .icns needs macOS's `iconutil`: on Linux the build leaves it as it was
-  and says so, and it must be rebuilt on a Mac before a release.
+  .icns once lagged the PNGs after a Linux export. `build-icns` packs the
+  current PNGs on Linux and uses `iconutil` on macOS. Packaging runs it
+  again so the Mac bundle always uses the current exports.
   Tahoe takes the .icns as it is: on macOS 26.5.2 (2026-11-10) the system's
   own icon for a bundle holding only this file (`NSWorkspace.icon(forFile:)`,
   drawn to a PNG) came back fitted to Tahoe's shape with a glass edge on
