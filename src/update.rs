@@ -13,13 +13,10 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
     time::Duration,
 };
+
+pub mod tray;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Checked at start and then every few hours: a tray app can run for weeks
@@ -28,11 +25,13 @@ const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// After a check that failed: at login the network is often not up yet.
 const RETRY: Duration = Duration::from_secs(15 * 60);
 
-fn fetch(url: &str) -> Result<Vec<u8>> {
+fn fetch(url: &str, timeout: Duration) -> Result<Vec<u8>> {
     let output = Command::new("curl")
         .args(["--silent", "--show-error", "--fail", "--location"])
         .args(["--proto", "=https", "--proto-redir", "=https"])
-        .args(["--max-time", "300", url])
+        .arg("--max-time")
+        .arg(timeout.as_secs().to_string())
+        .arg(url)
         .output()
         .context("curl is not installed")?;
     ensure!(
@@ -45,7 +44,7 @@ fn fetch(url: &str) -> Result<Vec<u8>> {
 
 /// The release on offer, if it is newer than this build.
 pub fn check() -> Result<Option<Release>> {
-    let feed = fetch(update::FEED)?;
+    let feed = fetch(update::FEED, Duration::from_secs(15))?;
     update::offered(
         &String::from_utf8_lossy(&feed),
         VERSION,
@@ -132,7 +131,7 @@ fn run_installer(script: &Path) -> Result<()> {
 /// it is the version the feed said. Returns when the installer is done; in
 /// the running app it does not return, since the installer restarts it.
 pub fn install(release: &Release) -> Result<()> {
-    let bundle = fetch(&release.url)?;
+    let bundle = fetch(&release.url, Duration::from_secs(300))?;
     update::verify(&bundle, &release.signature)?;
     let root = unpack(&bundle, &scratch()?)?;
     // A signed bundle of an older version, offered as a newer one, would
@@ -145,53 +144,6 @@ pub fn install(release: &Release) -> Result<()> {
         "the update is not the version it says it is"
     );
     run_installer(&root.join("packaging/install.sh"))
-}
-
-/// One install at a time: a second click would empty the folder the first
-/// one's installer is running from, after it has stopped Squiggle.
-static INSTALLING: AtomicBool = AtomicBool::new(false);
-
-/// Installs in the background, from a menu click.
-pub fn install_from_menu(release: Release) {
-    if INSTALLING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    thread::spawn(move || {
-        // Reached only when the installer is over and Squiggle was not
-        // replaced, so the menu's Update works again.
-        if let Err(err) = install(&release) {
-            note!("update not installed: {err:#}");
-        }
-        INSTALLING.store(false, Ordering::SeqCst);
-    });
-}
-
-/// Sends each newer release found, at start and every few hours after. A
-/// pre-release build is sent nothing; the menu says so.
-pub fn watch() -> mpsc::Receiver<Release> {
-    let (found, releases) = mpsc::channel();
-    if !update::follows_releases(VERSION) {
-        return releases;
-    }
-    thread::spawn(move || {
-        loop {
-            let wait = match check() {
-                Ok(Some(release)) => {
-                    if found.send(release).is_err() {
-                        return;
-                    }
-                    EVERY
-                }
-                Ok(None) => EVERY,
-                Err(err) => {
-                    note!("update check: {err:#}");
-                    RETRY
-                }
-            };
-            thread::sleep(wait);
-        }
-    });
-    releases
 }
 
 /// `squiggle update`.

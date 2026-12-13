@@ -7,6 +7,7 @@
 //! the name, what Squiggle is doing, settings, then the log and Quit.
 
 use super::{DIALECTS, PAUSES, Status};
+use crate::update::tray::Status as UpdateStatus;
 use squiggle_core::router::Blocked;
 use squiggle_core::update;
 
@@ -27,7 +28,7 @@ pub enum Command {
     Spelling(usize),
     Dictionary,
     CopyLog,
-    /// Only offered while `Status::update` names a release.
+    CheckForUpdates,
     Update,
     /// Only offered while untrusted, which only macOS can be.
     GrantAccess,
@@ -62,29 +63,47 @@ fn action(label: impl Into<String>, command: Command) -> Item {
     }
 }
 
-/// The name and version, and for a pre-release build why no update will
-/// ever show: it does not read the feed.
-fn about(version: &str) -> Vec<Item> {
-    let mut items = vec![Item::Note(format!("Squiggle {version}"))];
+fn about(version: &str, state: &UpdateStatus) -> Vec<Item> {
+    let name = format!("Squiggle {version}");
     if !update::follows_releases(version) {
-        items.push(Item::Note("Pre-release: updates are not offered".into()));
+        return vec![
+            Item::Note(name),
+            Item::Note("Pre-release: updates are not offered".into()),
+            Item::Separator,
+        ];
+    }
+    let title = match state {
+        UpdateStatus::Current => format!("{name} · Up to date"),
+        UpdateStatus::CheckFailed => format!("{name} · Update check failed"),
+        _ => name,
+    };
+    let mut items = vec![Item::Note(title)];
+    match state {
+        UpdateStatus::Checking => items.push(Item::Note("Checking for updates…".into())),
+        UpdateStatus::Installing => items.push(Item::Note("Installing update…".into())),
+        UpdateStatus::Installed => items.push(Item::Note("Update installed".into())),
+        _ => items.push(action("Check for updates…", Command::CheckForUpdates)),
+    }
+    match state {
+        UpdateStatus::Available(release) => {
+            items.push(Item::Note(format!("Update available: {}", release.version)));
+            items.push(action("Update and restart", Command::Update));
+        }
+        UpdateStatus::InstallFailed(release) => {
+            items.push(Item::Note(format!("Couldn’t install {}", release.version)));
+            items.push(action("Retry update and restart", Command::Update));
+        }
+        _ => {}
     }
     items.push(Item::Separator);
     items
 }
 
 pub fn menu(status: &Status) -> Vec<Item> {
-    let mut items = about(env!("CARGO_PKG_VERSION"));
-    if let Some(version) = &status.update {
-        items.push(Item::Note(format!("Update available: {version}")));
-        items.push(action("Update and restart", Command::Update));
-        items.push(Item::Separator);
-    }
+    let mut items = about(env!("CARGO_PKG_VERSION"), &status.update);
     if !status.trusted {
         items.push(action("Grant Accessibility access…", Command::GrantAccess));
     }
-    // The one status shown: the writer has to act, and the log was the only
-    // place that said so.
     match status.blocked {
         Some(Blocked::Credits) => items.push(action(
             "AI suggestions stopped: add OpenRouter credits…",
@@ -175,7 +194,7 @@ mod tests {
             blocked: None,
             off: Vec::new(),
             dialect: "british".into(),
-            update: None,
+            update: UpdateStatus::Idle,
         }
     }
 
@@ -195,28 +214,85 @@ mod tests {
     #[test]
     fn a_pre_release_build_says_it_gets_no_updates() {
         assert_eq!(
-            labels(&about("0.7.0-experimental.2")),
+            labels(&about("0.7.0-experimental.2", &UpdateStatus::Idle)),
             [
                 "Squiggle 0.7.0-experimental.2",
                 "Pre-release: updates are not offered"
             ]
         );
-        assert_eq!(labels(&about("0.6.1")), ["Squiggle 0.6.1"]);
+        assert_eq!(
+            labels(&about("0.6.1", &UpdateStatus::Idle)),
+            ["Squiggle 0.6.1", "Check for updates…"]
+        );
     }
 
     #[test]
     fn a_newer_release_is_offered_under_the_name_and_only_then() {
-        let offered = with(|status| status.update = Some("0.6.0".into()));
+        let offered = about(
+            "0.5.0",
+            &UpdateStatus::Available(
+                update::Release {
+                    version: "0.6.0".into(),
+                    url: String::new(),
+                    signature: String::new(),
+                }
+                .into(),
+            ),
+        );
         assert_eq!(
-            labels(&offered)[..3],
+            labels(&offered)[..4],
             [
-                concat!("Squiggle ", env!("CARGO_PKG_VERSION")),
+                "Squiggle 0.5.0",
+                "Check for updates…",
                 "Update available: 0.6.0",
                 "Update and restart"
             ]
         );
         assert!(offered.contains(&action("Update and restart", Command::Update)));
         assert!(!labels(&menu(&status())).contains(&"Update and restart"));
+    }
+
+    #[test]
+    fn a_manual_check_keeps_its_result_and_can_be_repeated() {
+        for (state, result) in [
+            (UpdateStatus::Current, "Up to date"),
+            (UpdateStatus::CheckFailed, "Update check failed"),
+        ] {
+            let items = about("0.9.1", &state);
+            assert_eq!(items[0], Item::Note(format!("Squiggle 0.9.1 · {result}")));
+            assert_eq!(
+                items[1],
+                action("Check for updates…", Command::CheckForUpdates)
+            );
+            assert_eq!(items[2], Item::Separator);
+        }
+    }
+
+    #[test]
+    fn updates_in_progress_have_no_second_button() {
+        for (state, text) in [
+            (UpdateStatus::Checking, "Checking for updates…"),
+            (UpdateStatus::Installing, "Installing update…"),
+        ] {
+            let items = about("0.9.1", &state);
+            assert_eq!(items[1], Item::Note(text.into()));
+            assert!(!items.iter().any(|i| matches!(i, Item::Action { .. })));
+        }
+    }
+
+    #[test]
+    fn a_failed_install_offers_an_explicit_retry() {
+        let failed = UpdateStatus::InstallFailed(
+            update::Release {
+                version: "0.9.2".into(),
+                url: String::new(),
+                signature: String::new(),
+            }
+            .into(),
+        );
+        let items = about("0.9.1", &failed);
+        assert!(labels(&items).contains(&"Couldn’t install 0.9.2"));
+        assert!(items.contains(&action("Retry update and restart", Command::Update)));
     }
 
     fn with(change: impl FnOnce(&mut Status)) -> Vec<Item> {
@@ -246,6 +322,11 @@ mod tests {
             labels(&items),
             [
                 NAME,
+                if update::follows_releases(env!("CARGO_PKG_VERSION")) {
+                    "Check for updates…"
+                } else {
+                    "Pre-release: updates are not offered"
+                },
                 "Pause",
                 "AI suggestions",
                 "Spelling",
@@ -261,7 +342,7 @@ mod tests {
             .filter(|(_, item)| **item == Item::Separator)
             .map(|(index, _)| index)
             .collect();
-        assert_eq!(separators, [1, 3, 8]);
+        assert_eq!(separators, [2, 4, 9]);
     }
 
     #[test]
@@ -281,7 +362,7 @@ mod tests {
     #[test]
     fn paused_says_until_when_and_offers_resume() {
         let items = with(|s| s.paused = Some("Paused until 15:40".into()));
-        assert_eq!(labels(&items)[1..3], ["Paused until 15:40", "Resume"]);
+        assert_eq!(labels(&items)[2..4], ["Paused until 15:40", "Resume"]);
         assert!(!labels(&items).contains(&"Pause"));
     }
 
@@ -304,7 +385,7 @@ mod tests {
     fn out_of_credits_leads_to_credits_and_a_bad_key_to_the_key() {
         let items = with(|s| s.blocked = Some(Blocked::Credits));
         assert_eq!(
-            items[2],
+            items[3],
             action(
                 "AI suggestions stopped: add OpenRouter credits…",
                 Command::AddCredits
@@ -312,7 +393,7 @@ mod tests {
         );
         let items = with(|s| s.blocked = Some(Blocked::Key));
         assert_eq!(
-            items[2],
+            items[3],
             action(
                 "AI suggestions stopped: check your OpenRouter key…",
                 Command::SetKey
@@ -351,7 +432,7 @@ mod tests {
     #[test]
     fn untrusted_offers_access_first() {
         let items = with(|s| s.trusted = false);
-        assert_eq!(labels(&items)[1], "Grant Accessibility access…");
+        assert_eq!(labels(&items)[2], "Grant Accessibility access…");
     }
     #[test]
     fn the_first_ai_click_opens_setup() {

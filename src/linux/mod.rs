@@ -61,7 +61,7 @@ pub fn run() -> anyhow::Result<()> {
         }),
     );
     let mut started = Engine::new(LinuxHost::new(conn, focus), overlay);
-    started.watch_updates(crate::update::watch());
+    started.watch_updates();
     *engine.borrow_mut() = Some(started);
 
     let (sender, commands) = mpsc::channel();
@@ -134,11 +134,8 @@ fn apply(
             dictionary::show(move || with_engine(&shared, LinuxEngine::recheck));
         }
         Command::CopyLog => actions::copy_recent_log(),
-        Command::Update => {
-            if let Some(release) = engine.update() {
-                crate::update::install_from_menu(release);
-            }
-        }
+        Command::CheckForUpdates => engine.check_for_updates(),
+        Command::Update => engine.install_update(),
         Command::GrantAccess => {}
         Command::Quit => main_loop.quit(),
     }
