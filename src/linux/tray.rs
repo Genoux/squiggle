@@ -19,11 +19,21 @@ pub struct SquiggleTray {
 /// The mark in raw ARGB32, as StatusNotifierItem carries it, rendered from
 /// `assets/brand/tray-{dark,light}.svg` by `assets/brand/build`: the binary
 /// needs no image decoder, and a release stays one file.
-const ICONS: [(bool, i32, &[u8]); 4] = [
+const ICONS: [(bool, i32, &[u8]); 8] = [
+    (
+        true,
+        16,
+        include_bytes!("../../assets/brand/generated/tray-dark-16.argb"),
+    ),
     (
         true,
         22,
         include_bytes!("../../assets/brand/generated/tray-dark-22.argb"),
+    ),
+    (
+        true,
+        32,
+        include_bytes!("../../assets/brand/generated/tray-dark-32.argb"),
     ),
     (
         true,
@@ -32,8 +42,18 @@ const ICONS: [(bool, i32, &[u8]); 4] = [
     ),
     (
         false,
+        16,
+        include_bytes!("../../assets/brand/generated/tray-light-16.argb"),
+    ),
+    (
+        false,
         22,
         include_bytes!("../../assets/brand/generated/tray-light-22.argb"),
+    ),
+    (
+        false,
+        32,
+        include_bytes!("../../assets/brand/generated/tray-light-32.argb"),
     ),
     (
         false,
@@ -188,6 +208,12 @@ mod tests {
             assert_eq!(data.len(), (size * size * 4) as usize);
         }
         let (tray, _) = tray();
-        assert_eq!(tray.icon_pixmap().len(), 2);
+        assert_eq!(
+            tray.icon_pixmap()
+                .iter()
+                .map(|i| i.width)
+                .collect::<Vec<_>>(),
+            [16, 22, 32, 44]
+        );
     }
 }

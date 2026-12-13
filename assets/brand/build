@@ -23,6 +23,10 @@ sed 's|</defs>|</defs><g transform="translate(512 512) scale(1.087379) translate
 rsvg-convert -w 256 -h 256 "$linux" -o "$out/png/app-icon-linux-256.png"
 rm "$linux"
 
+for size in 36 72; do
+  rsvg-convert -w "$size" -h "$size" panel.svg -o "$out/panel-$size.png"
+done
+
 # macOS menu bar: a template image, black on clear, 18 x 16 points drawn at
 # 2x. AppKit colours it for a light or dark bar.
 rsvg-convert -w 36 -h 32 menubar.svg -o "$out/menubar@2x.png"
@@ -31,7 +35,7 @@ rsvg-convert -w 36 -h 32 menubar.svg -o "$out/menubar@2x.png"
 # the binary carries the pixels and needs no image decoder. One set for a
 # dark panel, one for a light one.
 for tone in dark light; do
-  for size in 22 44; do
+  for size in 16 22 32 44; do
     rsvg-convert -w "$size" -h "$size" "tray-$tone.svg" -o "$out/tray-$tone-$size.png"
     magick "$out/tray-$tone-$size.png" -depth 8 "rgba:$out/tray-$tone-$size.rgba" < /dev/null
     python3 -c 'import sys
