@@ -218,6 +218,26 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   Both now draw `surface::menu` and `surface::widget::rows` from the
   same engine status. On macOS the menu can call its action synchronously,
   so the controller releases its state borrow before tracking the menu.
+- In 0.10.0 the whole status row was a button. Its hover fill matched
+  the Pause background, so the button disappeared under the pointer.
+  Pause and Resume now own their hit areas. On 2026-12-12, comparing
+  native GTK screenshots from private Hyprland sessions in both themes
+  showed every changed pixel inside the 82 × 32 Pause control. Hovering
+  or clicking the status label left the image unchanged.
+- Fading out the previous row left two controls lit at once. Fade in
+  over 100ms and clear immediately on exit. GTK margins leave 8px
+  between hit areas. On 2026-12-13 in private Hyprland sessions, captures
+  requested 32ms after each move showed a partial fill confined to
+  the new row in both themes. Clicks in the gaps matched the idle widget.
+- On 2026-12-13 in a private Hyprland session, home measured 302px
+  tall and 398px with an update offer. Moving Spelling and Personal
+  dictionary into Settings made that page the tallest. Reserve 539px
+  for its 443px layout with login controls plus the 96px update offer.
+- The widget window covers the screen to dismiss on an outside click.
+  A Hyprland layer rule alone left the desktop sharp. Apply GTK's
+  backdrop filter to the rounded panel and keep it off the window.
+  Toggling compositor blur in both themes changed pixels only within
+  the 340 × 302 home panel.
 - A pause lives in memory only. An old config's `enabled` line is ignored
   so it cannot leave Squiggle off with no switch. A missing Accessibility
   grant, a rejected OpenRouter key or exhausted credits get an action
@@ -682,8 +702,9 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
 - Nothing animates by itself. Core Animation's implicit actions drew every
   new underline sliding in from the panel corner; layer changes go through
   `overlay::still` with actions disabled, panels have no window animation.
-  The one motion is deliberate and explicit: the card fades in over 140ms,
-  moving its last 3pt towards its word (`fade_in`).
+  The card fades in over 140ms, moving its last 3pt towards its word
+  (`fade_in`). The widget animates only the entering background colour
+  and removes that animation when the pointer leaves.
 - Underlines are carried across edits (`fix::rebase`) instead of cleared on
   every keystroke, which flickered: a fix the edit touched is dropped, the
   rest shift. Letters typed onto a word's edge count as touching it; a space

@@ -216,6 +216,12 @@ pub fn run(args: &[String]) -> Result<()> {
             let mut dictionary = Dictionary::new(&target, mtm);
             dictionary.preview(words, &target, mtm);
             let content = &dictionary.content;
+            super::widget::draw_rows(
+                content,
+                crate::surface::widget::header(crate::surface::widget::Page::Dictionary),
+                &target,
+                mtm,
+            );
             let host = backdrop(content.frame().size, ground, mtm);
             content.removeFromSuperview();
             content.setFrameOrigin(CGPoint::new(MARGIN, MARGIN));

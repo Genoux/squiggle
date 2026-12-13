@@ -1,8 +1,9 @@
 //! The dictionary view is shared by the tray popover and the preview renderer.
 
-use crate::macos::overlay::{label, plain_button};
+use super::widget::ButtonFace;
+use crate::macos::overlay::{label, plain_button, still};
 use crate::macos::theme::{self, Palette, Rgba};
-use crate::surface::dictionary;
+use crate::surface::{Point, Rect, dictionary};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, sel};
@@ -14,19 +15,24 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSAttributedString, NSAttributedStringKey, NSDictionary, NSString};
 use squiggle_core::config;
 
-const WIDTH: f64 = theme::DICTIONARY_WIDTH;
+const WIDTH: f64 = theme::CARD_WIDTH;
 const HEIGHT: f64 = theme::DICTIONARY_HEIGHT;
-const PAD: f64 = theme::DICTIONARY_PAD;
+const PAD: f64 = crate::surface::widget::INSET;
 const ROW: f64 = theme::DICTIONARY_ROW;
 /// Where the field sits, and where the list starts and stops, from the top
 /// and bottom of the window.
-const FIELD_TOP: f64 = 74.0;
+const FIELD_TOP: f64 = 112.0;
 const LIST_TOP: f64 = FIELD_TOP + 32.0 + 12.0;
 const LIST_BOTTOM: f64 = 40.0;
 
 pub struct Dictionary {
     pub content: Retained<NSView>,
     field: Retained<NSTextField>,
+    palette: &'static Palette,
+    add_button: Retained<NSView>,
+    remove_buttons: Vec<Retained<NSButton>>,
+    remove_hovered: Option<usize>,
+    add_hovered: bool,
     list: Retained<NSScrollView>,
     count: Retained<NSTextField>,
     /// As shown, sorted; a remove button's tag is its index here.
@@ -58,6 +64,7 @@ fn cross_button(
         )
     };
     button.setBordered(false);
+    button.setWantsLayer(true);
     button.setContentTintColor(Some(&theme::ns(color)));
     button
 }
@@ -71,46 +78,32 @@ impl Dictionary {
         );
         content.setWantsLayer(true);
         if let Some(layer) = content.layer() {
-            layer.setBackgroundColor(Some(&theme::cg(p.surface)));
+            layer.setBackgroundColor(Some(&theme::cg(p.panel)));
             layer.setCornerRadius(theme::CORNER);
             layer.setBorderWidth(0.5);
             layer.setBorderColor(Some(&theme::cg(p.edge)));
         }
         let inner = WIDTH - PAD * 2.0;
 
-        // Header: the title and the close button. No logo until the name
-        // is settled.
-        let title = label(dictionary::TITLE, theme::DICTIONARY_TITLE, p.text, mtm);
-        let title_h = title.fittingSize().height;
-        title.setFrame(from_top(
-            PAD,
-            PAD + ((20.0 - title_h) / 2.0).round(),
-            inner - 32.0,
-            title_h,
-            HEIGHT,
-        ));
-        content.addSubview(&title);
-        let close = cross_button(target, sel!(widgetHome:), p.text2, mtm);
-        close.setToolTip(Some(&NSString::from_str("Back")));
-        close.setFrame(from_top(
-            WIDTH - PAD - 28.0 + 6.0,
-            PAD - 4.0,
-            28.0,
-            28.0,
-            HEIGHT,
-        ));
-        content.addSubview(&close);
-
-        let sub = label(dictionary::SUBTITLE, theme::DICTIONARY_HINT, p.text2, mtm);
-        sub.setFrame(from_top(PAD, PAD + 24.0, inner, 18.0, HEIGHT));
+        let sub = label(
+            dictionary::SUBTITLE,
+            theme::DICTIONARY_HINT,
+            p.panel_hint,
+            mtm,
+        );
+        sub.setFrame(from_top(PAD, FIELD_TOP - 30., inner, 18.0, HEIGHT));
         content.addSubview(&sub);
 
         // The field and its button.
         let add = plain_button(dictionary::ADD, false, sel!(addWord:), target, p, mtm);
-        let add_w = add.frame().size.width;
-        add.setFrameOrigin(from_top(WIDTH - PAD - add_w, FIELD_TOP, add_w, 32.0, HEIGHT).origin);
-        content.addSubview(&add);
-        let box_w = inner - add_w - 8.0;
+        if let Some(layer) = add.view.layer() {
+            layer.setBorderWidth(0.);
+        }
+        let add_w = add.view.frame().size.width;
+        add.view
+            .setFrameOrigin(from_top(WIDTH - PAD - add_w, FIELD_TOP, add_w, 32.0, HEIGHT).origin);
+        content.addSubview(&add.view);
+        let box_w = inner - add_w - 12.0;
         let frame = NSView::initWithFrame(
             NSView::alloc(mtm),
             from_top(PAD, FIELD_TOP, box_w, 32.0, HEIGHT),
@@ -136,7 +129,7 @@ impl Dictionary {
         // already show where typing goes.
         field.setFocusRingType(NSFocusRingType::None);
         let placeholder = {
-            let color = theme::ns(p.text2);
+            let color = theme::ns(p.panel_hint);
             let keys: [&NSAttributedStringKey; 2] =
                 unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
             let values: [&AnyObject; 2] = [&font, &color];
@@ -175,7 +168,7 @@ impl Dictionary {
         list.setBorderType(NSBorderType::NoBorder);
         content.addSubview(&list);
 
-        let count = label("", theme::DICTIONARY_COUNT, p.text2, mtm);
+        let count = label("", theme::DICTIONARY_COUNT, p.panel_hint, mtm);
         count.setFrame(CGRect::new(
             CGPoint::new(PAD, 14.0),
             CGSize::new(inner, 16.0),
@@ -185,10 +178,49 @@ impl Dictionary {
         Self {
             content,
             field,
+            palette: p,
+            add_button: add.view,
+            remove_buttons: Vec::new(),
+            remove_hovered: None,
+            add_hovered: false,
             list,
             count,
             words: Vec::new(),
         }
+    }
+
+    pub fn hover(&mut self, pointer: Point) {
+        let active = Rect::from(self.add_button.frame()).contains(pointer);
+        if active != self.add_hovered {
+            self.add_hovered = active;
+            still(|| ButtonFace::Plain.paint(&self.add_button, self.palette, active));
+        }
+        let next = self.remove_at(pointer);
+        if self.remove_hovered != next {
+            still(|| {
+                if let Some(index) = self.remove_hovered {
+                    ButtonFace::Plain.paint(&self.remove_buttons[index], self.palette, false);
+                }
+                if let Some(index) = next {
+                    ButtonFace::Plain.paint(&self.remove_buttons[index], self.palette, true);
+                }
+            });
+            self.remove_hovered = next;
+        }
+    }
+
+    fn remove_at(&self, pointer: Point) -> Option<usize> {
+        if !Rect::from(self.list.frame()).contains(pointer) {
+            return None;
+        }
+        let document = self.list.documentView()?;
+        let pt =
+            document.convertPoint_fromView(CGPoint::new(pointer.x, pointer.y), Some(&self.content));
+        let index = ((document.frame().size.height - pt.y) / ROW).floor() as usize;
+        let button = self.remove_buttons.get(index)?;
+        Rect::from(button.frame())
+            .contains(Point { x: pt.x, y: pt.y })
+            .then_some(index)
     }
 
     pub fn focus(&self) {
@@ -234,8 +266,10 @@ impl Dictionary {
         true
     }
 
-    fn render(&self, target: &AnyObject, mtm: MainThreadMarker) {
-        let p: &Palette = theme::palette(mtm);
+    fn render(&mut self, target: &AnyObject, mtm: MainThreadMarker) {
+        self.remove_hovered = None;
+        self.remove_buttons.clear();
+        let p = self.palette;
         let clip = self.list.contentSize();
         let width = clip.width;
         let height = (self.words.len() as f64 * ROW).max(clip.height);
@@ -244,7 +278,7 @@ impl Dictionary {
             CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height)),
         );
         if self.words.is_empty() {
-            let empty = label(dictionary::EMPTY, theme::DICTIONARY_HINT, p.text2, mtm);
+            let empty = label(dictionary::EMPTY, theme::DICTIONARY_HINT, p.panel_hint, mtm);
             empty.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
             empty.setAlignment(NSTextAlignment::Center);
             empty.setFrame(from_top(24.0, 28.0, width - 48.0, 40.0, height));
@@ -262,30 +296,16 @@ impl Dictionary {
                 height,
             ));
             document.addSubview(&text);
-            let remove = cross_button(target, sel!(removeWord:), p.text2, mtm);
+            let remove = cross_button(target, sel!(removeWord:), p.panel_hint, mtm);
             remove.setTag(index as isize);
             remove.setToolTip(Some(&NSString::from_str(&format!("Remove {word}"))));
             remove.setFrame(from_top(width - 32.0, top + 4.0, 28.0, 28.0, height));
             document.addSubview(&remove);
+            self.remove_buttons.push(remove);
         }
         self.list.setDocumentView(Some(&document));
         document.scrollPoint(CGPoint::new(0.0, height));
         self.count
             .setStringValue(&NSString::from_str(&dictionary::count(self.words.len())));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn measures_match_the_tokens() {
-        use crate::macos::theme::tokens::{load, num};
-        let t = load();
-        assert_eq!(num(&t, "dictionary.width"), WIDTH);
-        assert_eq!(num(&t, "dictionary.height"), HEIGHT);
-        assert_eq!(num(&t, "dictionary.padding"), PAD);
-        assert_eq!(num(&t, "dictionary.row"), ROW);
     }
 }

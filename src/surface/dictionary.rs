@@ -1,6 +1,5 @@
 //! What the dictionary window says, the same on every platform.
 
-pub const TITLE: &str = "Dictionary";
 pub const SUBTITLE: &str = "Squiggle never flags these words.";
 pub const ADD: &str = "Add";
 pub const PLACEHOLDER: &str = "Add a word";

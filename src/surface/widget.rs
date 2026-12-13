@@ -5,7 +5,24 @@ use crate::update::tray::Status as Update;
 use squiggle_core::{router::Blocked, update::follows_releases};
 
 pub const NOTES: &str = "https://github.com/Genoux/squiggle/releases/latest";
-pub const LOGO: &[u8] = include_bytes!("../../assets/brand/generated/png/app-icon-128.png");
+#[cfg(target_os = "linux")]
+pub const LOGO: &[u8] = include_bytes!("../../assets/brand/generated/panel-36.png");
+#[cfg(target_os = "macos")]
+pub const LOGO: &[u8] = include_bytes!("../../assets/brand/generated/panel-72.png");
+
+pub const INSET: f64 = 24.;
+// Settings with login controls, the update offer and the restart button.
+#[cfg(any(target_os = "linux", test))]
+pub const MAX_HEIGHT: f64 = 539.;
+pub const PAD_Y: f64 = 14.;
+pub const ROW_INSET: f64 = 12.;
+pub const ROW_GAP: f64 = 8.;
+pub const LOGO_SIZE: f64 = 36.;
+pub const TITLE: theme::Face = theme::Face {
+    size: 16.,
+    weight: theme::Weight::Semibold,
+};
+const FIELDS_PER_PAGE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Page {
@@ -22,13 +39,13 @@ pub enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
-    Header,
     Back,
     Status(bool),
     Toggle(bool),
     Link,
     Choice(bool),
     Action,
+    Field,
     Warning,
     Rule,
     Footer,
@@ -88,16 +105,42 @@ impl Row {
     }
     pub fn height(&self) -> f64 {
         match self.style {
-            Style::Header | Style::Back => 52.,
-            Style::Status(_) => 44.,
-            Style::Footer | Style::Primary => 46.,
-            Style::Rule => 13.,
-            _ => theme::DICTIONARY_ROW,
+            Style::Status(_) => 58.,
+            Style::Primary => 52.,
+            Style::Field => 54.,
+            Style::Rule => 17.,
+            Style::Back | Style::Footer => 44.,
+            _ => 46.,
         }
     }
+
+    pub fn trailing_button(&self) -> bool {
+        self.command.is_some()
+            && matches!(self.style, Style::Status(_) | Style::Field | Style::Footer)
+    }
+
+    pub fn full_row_button(&self) -> bool {
+        self.command.is_some()
+            && matches!(
+                self.style,
+                Style::Link | Style::Toggle(_) | Style::Choice(_) | Style::Action | Style::Warning
+            )
+    }
+
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        if matches!(self.style, Style::Status(_)) {
+            return ("Squiggle", Some(&self.label));
+        }
+        if self.style == Style::Field
+            && let Some((app, field)) = self.label.split_once(" · ")
+        {
+            return (app, Some(field));
+        }
+        (&self.label, None)
+    }
+
     pub fn accessible_name(&self) -> String {
         match self.style {
-            Style::Header => "Settings".into(),
             Style::Back => format!("Back from {}", self.label),
             Style::Footer if self.hint == "Up to date" => {
                 format!("{}, up to date. Check again", self.label)
@@ -115,7 +158,6 @@ impl Row {
     }
     pub fn trailing(&self) -> Option<Icon> {
         match self.style {
-            Style::Header => Some(Icon::Settings),
             Style::Status(_) if self.command == Some(Command::Show(Page::Pause)) => {
                 Some(Icon::Pause)
             }
@@ -144,7 +186,8 @@ impl Command {
                     Page::LoginFailed
                 }
             }),
-            PauseFor(_) | Resume | Spelling(_) | TurnAllOn => Some(Page::Home),
+            PauseFor(_) | Resume | TurnAllOn => Some(Page::Home),
+            Spelling(_) => Some(Page::Settings),
             TurnOn(_) | ToggleAi | CheckForUpdates | Update => Some(current),
             AddCredits | SetKey | SetupAi | GrantAccess | ReleaseNotes | CopyLog | Quit => None,
         }
@@ -212,7 +255,6 @@ fn home(s: &Status) -> Vec<Row> {
         Command::Show(Page::Pause)
     };
     let mut rows = vec![
-        Row::new("Squiggle", Style::Header).action(Command::Show(Page::Settings)),
         Row::new(
             s.paused.as_deref().unwrap_or(live),
             Style::Status(s.trusted && s.paused.is_none() && s.blocked.is_none()),
@@ -240,35 +282,31 @@ fn home(s: &Status) -> Vec<Row> {
         ),
         None => {}
     }
-    let dialect = DIALECTS
-        .iter()
-        .find(|(id, _)| *id == s.dialect)
-        .map_or("American", |(_, name)| *name);
     rows.extend([
         Row::rule(),
-        Row::new("AI suggestions", Style::Toggle(s.ai))
-            .icon(Icon::Ai)
-            .action(if s.has_key {
-                Command::ToggleAi
-            } else {
-                Command::SetupAi
-            }),
-        Row::link("Spelling", Command::Show(Page::Spelling))
-            .icon(Icon::Spell)
-            .hint(dialect),
-        Row::link("Personal dictionary", Command::Show(Page::Dictionary)).icon(Icon::Book),
+        if s.has_key {
+            Row::new("AI suggestions", Style::Toggle(s.ai)).action(Command::ToggleAi)
+        } else {
+            Row::link("AI suggestions", Command::SetupAi).hint("Set up")
+        }
+        .icon(Icon::Ai),
         Row::link("Excluded fields", Command::Show(Page::Excluded(0)))
             .icon(Icon::Exclude)
-            .hint(s.off.len().to_string()),
+            .hint(if s.off.is_empty() {
+                String::new()
+            } else {
+                s.off.len().to_string()
+            }),
+        Row::link("Settings", Command::Show(Page::Settings)).icon(Icon::Settings),
     ]);
     updates(&mut rows, env!("CARGO_PKG_VERSION"), &s.update);
     rows
 }
 
-pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>) -> Vec<Row> {
+pub fn header(page: Page) -> Vec<Row> {
     let title = match page {
-        Page::Home => return home(s),
-        Page::Dictionary => return Vec::new(),
+        Page::Home => return Vec::new(),
+        Page::Dictionary => "Personal dictionary",
         Page::Settings => "Settings",
         Page::LoginFailed => "Start at login",
         Page::Pause => "Pause checking",
@@ -276,14 +314,25 @@ pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>
         Page::Excluded(_) => "Excluded fields",
         Page::Diagnostics => "Diagnostics",
     };
-    let parent = if matches!(page, Page::Diagnostics | Page::LoginFailed) {
+    let parent = if matches!(
+        page,
+        Page::Diagnostics | Page::LoginFailed | Page::Dictionary | Page::Spelling
+    ) {
         Page::Settings
     } else {
         Page::Home
     };
-    let mut rows = vec![Row::new(title, Style::Back).action(Command::Show(parent))];
+    vec![
+        Row::new(title, Style::Back).action(Command::Show(parent)),
+        Row::rule(),
+    ]
+}
+
+pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>) -> Vec<Row> {
+    let mut rows = header(page);
     match page {
-        Page::Home | Page::Dictionary => unreachable!(),
+        Page::Home => return home(s),
+        Page::Dictionary => {}
         Page::Pause => {
             rows.extend(PAUSES.iter().enumerate().map(|(i, (_, label))| {
                 Row::new(*label, Style::Action).action(Command::PauseFor(i))
@@ -294,6 +343,17 @@ pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>
         })),
         Page::LoginFailed => rows.push(Row::new("Couldn’t change login settings.", Style::Warning)),
         Page::Settings => {
+            let dialect = DIALECTS
+                .iter()
+                .find(|(id, _)| *id == s.dialect)
+                .map_or("American", |(_, name)| *name);
+            rows.extend([
+                Row::link("Spelling", Command::Show(Page::Spelling))
+                    .icon(Icon::Spell)
+                    .hint(dialect),
+                Row::link("Personal dictionary", Command::Show(Page::Dictionary)).icon(Icon::Book),
+                Row::rule(),
+            ]);
             if let Some(on) = login_enabled() {
                 rows.push(
                     Row::new("Start at login", Style::Toggle(on))
@@ -329,10 +389,9 @@ pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>
             ]);
         }
         Page::Excluded(page) => {
-            const COUNT: usize = 6;
-            let page = page.min(s.off.len().saturating_sub(1) / COUNT);
+            let page = page.min(s.off.len().saturating_sub(1) / FIELDS_PER_PAGE);
             if s.off.is_empty() {
-                rows.push(Row::new("No fields are excluded.", Style::Action));
+                rows.push(Row::new("No fields are excluded.", Style::Field));
             }
             if page > 0 {
                 rows.push(
@@ -340,21 +399,27 @@ pub fn rows(page: Page, s: &Status, login_enabled: impl FnOnce() -> Option<bool>
                         .action(Command::Show(Page::Excluded(page - 1))),
                 )
             }
-            rows.extend(s.off.iter().enumerate().skip(page * COUNT).take(COUNT).map(
-                |(index, name)| {
-                    Row::new(name, Style::Action)
-                        .hint("Turn on")
-                        .action(Command::TurnOn(index))
-                },
-            ));
-            if s.off.len() > (page + 1) * COUNT {
+            rows.extend(
+                s.off
+                    .iter()
+                    .enumerate()
+                    .skip(page * FIELDS_PER_PAGE)
+                    .take(FIELDS_PER_PAGE)
+                    .map(|(index, name)| {
+                        Row::new(name, Style::Field)
+                            .hint("Turn on")
+                            .action(Command::TurnOn(index))
+                    }),
+            );
+            if s.off.len() > (page + 1) * FIELDS_PER_PAGE {
                 rows.push(Row::link(
                     "More fields",
                     Command::Show(Page::Excluded(page + 1)),
                 ))
             }
-            if !s.off.is_empty() {
-                rows.push(Row::new("Turn all back on", Style::Primary).action(Command::TurnAllOn))
+            if s.off.len() > 1 {
+                rows.push(Row::rule());
+                rows.push(Row::new("Turn all back on", Style::Action).action(Command::TurnAllOn))
             }
         }
     }
@@ -540,7 +605,16 @@ impl Icon {
                     to: (14., 2.),
                 },
             ],
-            Self::Pause => theme::icon(Action::PauseHour),
+            Self::Pause => &[
+                Line {
+                    from: (5.5, 3.5),
+                    to: (5.5, 12.5),
+                },
+                Line {
+                    from: (10.5, 3.5),
+                    to: (10.5, 12.5),
+                },
+            ],
             Self::Exclude => theme::icon(Action::OffHere),
         }
     }
