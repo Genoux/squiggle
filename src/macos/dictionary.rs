@@ -1,33 +1,17 @@
-//! The dictionary window: the words Squiggle never flags, a field to add one,
-//! the list to remove one from. Opened from the menu, where it replaced
-//! opening `dictionary.txt` in TextEdit.
-//!
-//! Drawn in Squiggle's own look, not the Mac's: a borderless window with its
-//! own header and close button, the card's surface, buttons and spacing. A
-//! titled window brought the traffic lights and the system's title bar,
-//! which the Linux surface will not have. Borderless windows refuse keys
-//! unless they say otherwise, so `KeyWindow` does; Escape and Command-W
-//! close it.
-//!
-//! The file stays the store, so a word added from a card, or typed into the
-//! file by hand, shows the next time the window opens. The content is built
-//! again each time it opens, so it follows a change of appearance.
+//! The dictionary view is shared by the tray popover and the preview renderer.
 
-use crate::macos::overlay::plain_button;
-use crate::macos::theme::{self, Face, Palette, Rgba};
+use crate::macos::overlay::{label, plain_button};
+use crate::macos::theme::{self, Palette, Rgba};
 use crate::surface::dictionary;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::AnyObject;
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSFocusRingType,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSLineBreakMode, NSResponder,
-    NSScrollView, NSTextAlignment, NSTextField, NSView, NSWindow, NSWindowStyleMask,
+    NSBorderType, NSButton, NSFocusRingType, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSLineBreakMode, NSScrollView, NSTextAlignment, NSTextField, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{
-    NSAttributedString, NSAttributedStringKey, NSDictionary, NSObject, NSString,
-};
+use objc2_foundation::{NSAttributedString, NSAttributedStringKey, NSDictionary, NSString};
 use squiggle_core::config;
 
 const WIDTH: f64 = theme::DICTIONARY_WIDTH;
@@ -40,64 +24,13 @@ const FIELD_TOP: f64 = 74.0;
 const LIST_TOP: f64 = FIELD_TOP + 32.0 + 12.0;
 const LIST_BOTTOM: f64 = 40.0;
 
-define_class!(
-    #[unsafe(super(NSWindow, NSResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "SquiggleKeyWindow"]
-    struct KeyWindow;
-
-    unsafe impl NSObjectProtocol for KeyWindow {}
-
-    impl KeyWindow {
-        #[unsafe(method(canBecomeKeyWindow))]
-        fn can_become_key_window(&self) -> bool {
-            true
-        }
-
-        /// Command-W, and the close button: a borderless window has no
-        /// close button for `performClose:` to press.
-        #[unsafe(method(performClose:))]
-        fn perform_close(&self, _sender: Option<&AnyObject>) {
-            self.orderOut(None);
-        }
-
-        #[unsafe(method(cancelOperation:))]
-        fn cancel_operation(&self, _sender: Option<&AnyObject>) {
-            self.orderOut(None);
-        }
-    }
-);
-
-impl KeyWindow {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
-        unsafe {
-            msg_send![
-                super(this),
-                initWithContentRect: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(WIDTH, HEIGHT)),
-                styleMask: NSWindowStyleMask::Borderless,
-                backing: NSBackingStoreType::Buffered,
-                defer: false,
-            ]
-        }
-    }
-}
-
 pub struct Dictionary {
-    window: Retained<KeyWindow>,
+    pub content: Retained<NSView>,
     field: Retained<NSTextField>,
     list: Retained<NSScrollView>,
     count: Retained<NSTextField>,
     /// As shown, sorted; a remove button's tag is its index here.
     words: Vec<String>,
-}
-
-fn label(text: &str, face: Face, color: Rgba, mtm: MainThreadMarker) -> Retained<NSTextField> {
-    let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-    label.setFont(Some(&theme::font(face.size, face.weight)));
-    label.setTextColor(Some(&theme::ns(color)));
-    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    label
 }
 
 /// A frame `top` points below the top of a view `height` tall: AppKit
@@ -131,32 +64,6 @@ fn cross_button(
 
 impl Dictionary {
     pub fn new(target: &AnyObject, mtm: MainThreadMarker) -> Self {
-        let window = KeyWindow::new(mtm);
-        window.setOpaque(false);
-        window.setBackgroundColor(Some(&NSColor::clearColor()));
-        window.setHasShadow(true);
-        window.setMovableByWindowBackground(true);
-        unsafe { window.setReleasedWhenClosed(false) };
-        let (field, list, count) = Self::build(&window, target, mtm);
-        Self {
-            window,
-            field,
-            list,
-            count,
-            words: Vec::new(),
-        }
-    }
-
-    /// The window's content in the current appearance.
-    fn build(
-        window: &KeyWindow,
-        target: &AnyObject,
-        mtm: MainThreadMarker,
-    ) -> (
-        Retained<NSTextField>,
-        Retained<NSScrollView>,
-        Retained<NSTextField>,
-    ) {
         let p = theme::palette(mtm);
         let content = NSView::initWithFrame(
             NSView::alloc(mtm),
@@ -183,8 +90,8 @@ impl Dictionary {
             HEIGHT,
         ));
         content.addSubview(&title);
-        let close = cross_button(window, sel!(performClose:), p.text2, mtm);
-        close.setToolTip(Some(&NSString::from_str("Close")));
+        let close = cross_button(target, sel!(widgetHome:), p.text2, mtm);
+        close.setToolTip(Some(&NSString::from_str("Back")));
         close.setFrame(from_top(
             WIDTH - PAD - 28.0 + 6.0,
             PAD - 4.0,
@@ -275,30 +182,20 @@ impl Dictionary {
         ));
         content.addSubview(&count);
 
-        window.setContentView(Some(&content));
-        (field, list, count)
+        Self {
+            content,
+            field,
+            list,
+            count,
+            words: Vec::new(),
+        }
     }
 
-    /// Reads the file again and brings the window forward, ready to type.
-    pub fn show(&mut self, target: &AnyObject, mtm: MainThreadMarker) {
-        let first = !self.window.isVisible();
-        if first {
-            let (field, list, count) = Self::build(&self.window, target, mtm);
-            (self.field, self.list, self.count) = (field, list, count);
+    pub fn focus(&self) {
+        if let Some(window) = self.content.window() {
+            window.makeKeyWindow();
+            window.makeFirstResponder(Some(&self.field));
         }
-        self.reload(target, mtm);
-        if first {
-            self.window.center();
-        }
-        let app = NSApplication::sharedApplication(mtm);
-        #[allow(deprecated)]
-        app.activateIgnoringOtherApps(true);
-        self.window.makeKeyAndOrderFront(None);
-        self.window.makeFirstResponder(Some(&self.field));
-    }
-
-    pub fn visible(&self) -> bool {
-        self.window.isVisible()
     }
 
     pub fn reload(&mut self, target: &AnyObject, mtm: MainThreadMarker) {
@@ -310,10 +207,6 @@ impl Dictionary {
     pub(crate) fn preview(&mut self, words: &[&str], target: &AnyObject, mtm: MainThreadMarker) {
         self.words = words.iter().map(|w| w.to_string()).collect();
         self.render(target, mtm);
-    }
-
-    pub(crate) fn content(&self) -> Option<Retained<NSView>> {
-        self.window.contentView()
     }
 
     /// Adds what the field holds. Returns whether the dictionary changed.

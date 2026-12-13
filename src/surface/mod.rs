@@ -11,6 +11,7 @@ mod geometry;
 pub mod menu;
 pub mod skip;
 pub mod theme;
+pub mod widget;
 pub mod write;
 
 use squiggle_core::off::{self, Place};

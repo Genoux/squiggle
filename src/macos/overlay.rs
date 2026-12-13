@@ -135,7 +135,7 @@ fn panel(mtm: MainThreadMarker, interactive: bool, level: isize) -> Retained<NSP
     panel
 }
 
-fn layer_view(frame: CGRect, mtm: MainThreadMarker) -> Retained<NSView> {
+pub(super) fn layer_view(frame: CGRect, mtm: MainThreadMarker) -> Retained<NSView> {
     let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
     view.setWantsLayer(true);
     view
@@ -468,7 +468,12 @@ impl Row {
     }
 }
 
-fn label(text: &str, face: Face, color: Rgba, mtm: MainThreadMarker) -> Retained<NSTextField> {
+pub(super) fn label(
+    text: &str,
+    face: Face,
+    color: Rgba,
+    mtm: MainThreadMarker,
+) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
     label.setFont(Some(&theme::font(face.size, face.weight)));
     label.setTextColor(Some(&theme::ns(color)));

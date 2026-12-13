@@ -215,13 +215,11 @@ pub fn run(args: &[String]) -> Result<()> {
         ] {
             let mut dictionary = Dictionary::new(&target, mtm);
             dictionary.preview(words, &target, mtm);
-            let content = dictionary
-                .content()
-                .ok_or_else(|| anyhow!("the dictionary has no content"))?;
+            let content = &dictionary.content;
             let host = backdrop(content.frame().size, ground, mtm);
             content.removeFromSuperview();
             content.setFrameOrigin(CGPoint::new(MARGIN, MARGIN));
-            host.addSubview(&content);
+            host.addSubview(content);
             save(&host, &dir.join(format!("{file}-{mode}.png")), mtm)?;
         }
     }

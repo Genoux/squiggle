@@ -16,7 +16,7 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 label="dev.genoux.squiggle"
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-rm -f "$HOME/Library/LaunchAgents/$label.plist"
+rm -f "$HOME/Library/LaunchAgents/$label.plist" "$HOME/Library/Application Support/Squiggle/$label.plist"
 rm -rf "$HOME/Applications/Squiggle.app"
 echo "Squiggle removed. Your settings and dictionary are still in ~/.config/squiggle;"
 echo "delete that folder too if you want them gone. The Accessibility entry can be"

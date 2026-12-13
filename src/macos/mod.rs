@@ -3,10 +3,12 @@ mod ax;
 mod dictionary;
 mod host;
 mod lab;
+mod login;
 mod overlay;
 mod paste;
 mod preview;
 mod theme;
+mod widget;
 
 use crate::surface::{self, Field as _, Rect};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};

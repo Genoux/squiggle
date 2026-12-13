@@ -109,6 +109,10 @@ install_linux() {
   local bin="$HOME/.local/bin" units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   local log="${XDG_STATE_HOME:-$HOME/.local/state}/squiggle/squiggle.log"
 
+  local autostart=1
+  if [ -f "$units/squiggle.service" ] && [ ! -L "$units/graphical-session.target.wants/squiggle.service" ]; then
+    autostart=0
+  fi
   say "Installing Squiggle $version ($channel) to $bin/squiggle"
   # Squiggle was Gramly before 1.0: the old unit and binary go, or two would
   # draw two sets of underlines. Settings move on Squiggle's first start.
@@ -164,7 +168,11 @@ UNIT
   systemctl --user daemon-reload
   systemctl --user enable squiggle-accessibility.service
   systemctl --user restart squiggle-accessibility.service
-  systemctl --user enable --now squiggle.service
+  if [ "$autostart" = 1 ]; then
+    systemctl --user enable --now squiggle.service
+  else
+    systemctl --user start squiggle.service
+  fi
   # A launcher entry, so Squiggle can be started again after Quit. Written
   # once the service is back, so a missing icon cannot leave it stopped.
   # It starts the unit rather than the binary: a copy run outside it would
@@ -187,11 +195,11 @@ ENTRY
 
   say "Done"
   cat <<MSG
-Squiggle is in your tray and starts with your session. After Quit, start it
+Squiggle is in your tray. Choose Settings to change Start at login. After Quit, start it
 again from your app launcher.
 
 Check what it can see in a field with: $bin/squiggle doctor
-For AI suggestions, open the tray icon > OpenRouter key...
+For AI suggestions, open the tray icon > Settings > OpenRouter key.
 Logs: $log
 MSG
 }
@@ -262,18 +270,23 @@ CNF
 fi
 codesign --force --sign "$identity" --identifier "$label" "$app" 2>/dev/null
 
+agent="$agents/$label.plist"
+manual="$HOME/Library/Application Support/Squiggle/$label.plist"
+if [ ! -f "$agent" ] && [ -f "$manual" ]; then
+  agent="$manual"
+fi
 sed -e "s#@APP@#$app#g" -e "s#@LOG@#$log#g" \
-  "$repo/packaging/macos/$label.plist" > "$agents/$label.plist"
-launchctl bootstrap "gui/$(id -u)" "$agents/$label.plist"
+  "$repo/packaging/macos/$label.plist" > "$agent"
+launchctl bootstrap "gui/$(id -u)" "$agent"
 
 say "Done"
 cat <<MSG
-Squiggle is in your menu bar and starts at login.
+Squiggle is in your menu bar. Choose Settings to change Start at login.
 
 The first time, macOS asks to let Squiggle use Accessibility - that is how it
 reads the field you are typing in and writes a fix back. Allow it in
 System Settings > Privacy & Security > Accessibility.
 
-For AI suggestions, open the menu bar icon > OpenRouter key...
+For AI suggestions, open the menu bar icon > Settings > OpenRouter key.
 Logs: $log
 MSG

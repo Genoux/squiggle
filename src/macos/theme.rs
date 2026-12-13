@@ -83,7 +83,10 @@ pub fn font(size: f64, weight: Weight) -> Retained<NSFont> {
 /// The icon of one of the ⋯'s parts, `size` square, as a template so it
 /// takes the tint of whatever shows it; see `surface::theme::icon`.
 pub fn icon_image(action: crate::surface::Action, size: f64) -> Retained<NSImage> {
-    let shapes = icon(action);
+    draw_icon(icon(action), size)
+}
+
+pub(super) fn draw_icon(shapes: &'static [Shape], size: f64) -> Retained<NSImage> {
     let draw = block2::RcBlock::new(move |_rect: CGRect| -> Bool {
         let s = size / 16.0;
         NSColor::blackColor().setStroke();

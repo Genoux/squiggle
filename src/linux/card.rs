@@ -41,7 +41,7 @@ pub fn fit(root: &gtk::Box) -> (f64, f64) {
     (f64::from(width), f64::from(height))
 }
 
-fn font(face: Face) -> String {
+pub(super) fn font(face: Face) -> String {
     format!(
         "font-size: {}px; font-weight: {};",
         face.size,
@@ -77,7 +77,12 @@ fn shadow(
 }
 
 pub fn css(p: &Palette) -> String {
-    format!("{}\n{}", cards_css(p), super::dictionary::css(p))
+    format!(
+        "{}\n{}\n{}",
+        cards_css(p),
+        super::dictionary::css(p),
+        super::widget::css(p)
+    )
 }
 
 fn cards_css(p: &Palette) -> String {
@@ -327,6 +332,10 @@ fn button(action: Action, primary: bool, index: usize, on_action: &OnAction) -> 
 
 /// An icon from `theme::icon`, `size` square, in `color`.
 fn glyph(action: Action, size: f64, color: Rgba) -> gtk::DrawingArea {
+    draw_icon(theme::icon(action), size, color)
+}
+
+pub(super) fn draw_icon(shapes: &'static [Shape], size: f64, color: Rgba) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(size as i32);
     area.set_content_height(size as i32);
@@ -338,7 +347,7 @@ fn glyph(action: Action, size: f64, color: Rgba) -> gtk::DrawingArea {
         context.set_source_rgba(color.r, color.g, color.b, color.a);
         context.set_line_width(theme::ICON_STROKE * s);
         context.set_line_cap(gtk::cairo::LineCap::Round);
-        for shape in theme::icon(action) {
+        for shape in shapes {
             context.new_path();
             let filled = match *shape {
                 Shape::Dot { x, y, r } => {

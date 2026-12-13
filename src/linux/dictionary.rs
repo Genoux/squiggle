@@ -1,41 +1,18 @@
-//! The dictionary window: a field to add a word, the list to remove one from.
-//! A regular toplevel and not a layer surface, since only a toplevel takes
-//! keyboard focus on Wayland; Hyprland floats it by title (`hypr`).
-//!
-//! The file stays the store: the list is read again each time the window is
-//! presented, so a word added from a card or typed into the file shows.
-
-use super::hypr::DICTIONARY_TITLE;
 use crate::surface::dictionary as text;
+use crate::surface::menu::Command;
 use crate::surface::theme::{self, Face, Palette};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use squiggle_core::config;
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 
-thread_local! {
-    static OPEN: RefCell<Option<Rc<View>>> = const { RefCell::new(None) };
-}
-
-struct View {
-    window: gtk::Window,
-    entry: gtk::Entry,
+pub struct View {
+    pub body: gtk::Box,
+    pub entry: gtk::Entry,
     list: gtk::Box,
     count: gtk::Label,
     changed: Box<dyn Fn()>,
-}
-
-/// Opens the window, or brings the open one forward, with the list read
-/// again. `changed` runs after a word is added or removed, so the text on
-/// screen is checked against the new list.
-pub fn show(changed: impl Fn() + 'static) {
-    let view = OPEN.with_borrow_mut(|open| {
-        Rc::clone(open.get_or_insert_with(|| View::new(Box::new(changed))))
-    });
-    view.reload();
-    view.window.present();
-    view.entry.grab_focus();
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -54,11 +31,11 @@ fn cross(tooltip: &str) -> gtk::Button {
 }
 
 impl View {
-    fn new(changed: Box<dyn Fn()>) -> Rc<Self> {
+    pub fn new(sender: Sender<Command>, changed: Box<dyn Fn()>) -> Rc<Self> {
         let pad = theme::DICTIONARY_PAD as i32;
         let title = label(text::TITLE, "squiggle-dictionary-title");
         title.set_hexpand(true);
-        let close = cross("Close");
+        let close = cross("Back to Squiggle");
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         header.append(&title);
         header.append(&close);
@@ -100,42 +77,20 @@ impl View {
         body.append(&scroll);
         body.append(&count);
 
-        let window = gtk::Window::builder()
-            .title(DICTIONARY_TITLE)
-            .decorated(false)
-            .resizable(false)
-            .default_width(theme::DICTIONARY_WIDTH as i32)
-            .default_height(theme::DICTIONARY_HEIGHT as i32)
-            .child(&body)
-            .build();
-        window.add_css_class("squiggle-dictionary");
-
+        body.add_css_class("squiggle-dictionary");
+        body.set_width_request((theme::DICTIONARY_WIDTH - 2.0 * theme::DICTIONARY_PAD) as i32);
+        body.set_height_request((theme::DICTIONARY_HEIGHT - 2.0 * theme::DICTIONARY_PAD) as i32);
         let view = Rc::new(Self {
-            window,
+            body,
             entry,
             list,
             count,
             changed,
         });
-        view.window.connect_close_request(|_| {
-            OPEN.set(None);
-            gtk::glib::Propagation::Proceed
+        close.connect_clicked(move |_| {
+            let _ = sender.send(Command::Show(crate::surface::widget::Page::Home));
         });
-        close.connect_clicked({
-            let window = view.window.clone();
-            move |_| window.close()
-        });
-        let escape = gtk::EventControllerKey::new();
-        escape.connect_key_pressed({
-            let window = view.window.clone();
-            move |_, key, _, _| {
-                if key == gtk::gdk::Key::Escape {
-                    window.close();
-                }
-                gtk::glib::Propagation::Proceed
-            }
-        });
-        view.window.add_controller(escape);
+        view.reload();
         let weak = Rc::downgrade(&view);
         add.connect_clicked({
             let weak = weak.clone();
@@ -208,8 +163,8 @@ fn font(face: Face) -> String {
 /// beats a matugen theme here too.
 pub fn css(p: &Palette) -> String {
     format!(
-        "window.squiggle-dictionary, window.squiggle-dictionary * {{ font-family: \"{family}\", sans-serif; }}
-         window.squiggle-dictionary {{ background-color: {surface}; border: {edge}px solid {edge_color}; border-radius: {corner}px; box-shadow: none; }}
+        ".squiggle-dictionary, .squiggle-dictionary * {{ font-family: \"{family}\", sans-serif; }}
+          .squiggle-dictionary {{ background-color: {surface}; }}
          .squiggle-dictionary-title {{ color: {text}; {title} }}
          .squiggle-dictionary-hint {{ color: {text2}; {hint} }}
          .squiggle-dictionary-count {{ color: {text2}; {count} }}
@@ -223,9 +178,6 @@ pub fn css(p: &Palette) -> String {
          scrolledwindow undershoot, scrolledwindow overshoot {{ background: none; }}",
         family = theme::FONT_FAMILY,
         surface = p.surface.css(),
-        edge = super::card::edge_width(),
-        edge_color = p.edge.css(),
-        corner = theme::CORNER,
         control = theme::CORNER_CONTROL,
         text = p.text.css(),
         text2 = p.text2.css(),
@@ -246,7 +198,7 @@ mod tests {
     fn the_stylesheet_is_the_palette_and_the_measures() {
         for p in [&theme::LIGHT, &theme::DARK] {
             let css = css(p);
-            for color in [p.surface, p.edge, p.text, p.text2, p.line, p.fill] {
+            for color in [p.surface, p.text, p.text2, p.line, p.fill] {
                 assert!(css.contains(&color.css()));
             }
             assert!(css.contains("font-size: 15px; font-weight: 600"));
