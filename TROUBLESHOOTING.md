@@ -4,6 +4,19 @@ Start with `squiggle doctor` (on a Mac
 `~/Applications/Squiggle.app/Contents/MacOS/squiggle doctor`), click into the field
 that is misbehaving, and read what it says.
 
+## Checking for updates
+
+Open Squiggle’s tray or menu bar icon and choose **Check for updates…**.
+Reopen the menu to see the result beside the version. If a newer release
+is available, choose **Update and restart** to install it. If the check
+or download fails, you can retry from the same menu.
+
+On versions through 0.9.1 the update option appears only after Squiggle
+finds a release. It checks at startup and every six hours. To check and
+install immediately on Linux, run `squiggle update`. On macOS, run
+`~/Applications/Squiggle.app/Contents/MacOS/squiggle update`.
+Pre-release builds skip stable updates.
+
 ## Nothing is underlined anywhere
 
 - **Accessibility is not allowed.** The menu starts with *Grant Accessibility access…*.

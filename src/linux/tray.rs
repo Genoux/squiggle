@@ -160,7 +160,7 @@ mod tests {
             blocked: None,
             off: Vec::new(),
             dialect: "british".into(),
-            update: None,
+            update: Default::default(),
         }
     }
 
@@ -193,8 +193,26 @@ mod tests {
         assert_eq!(drawn_separators, shared_separators);
         let names: Vec<&str> = drawn.iter().filter_map(label).collect();
         assert_eq!(names[0], concat!("Squiggle ", env!("CARGO_PKG_VERSION")));
-        assert_eq!(names[1], "Pause");
+        assert_eq!(names[2], "Pause");
         assert_eq!(names.last(), Some(&"Quit Squiggle"));
+    }
+
+    #[test]
+    fn checking_for_updates_never_sends_the_install_command() {
+        let (mut tray, commands) = tray();
+        let menu = tray.menu();
+        let MenuItem::Standard(check) = &menu[1] else {
+            panic!("missing update action")
+        };
+        if !squiggle_core::update::follows_releases(env!("CARGO_PKG_VERSION")) {
+            assert!(!check.enabled);
+            return;
+        }
+        assert_eq!(check.label, "Check for updates…");
+        assert!(check.enabled);
+        (check.activate)(&mut tray);
+        assert_eq!(commands.try_recv(), Ok(Command::CheckForUpdates));
+        assert!(commands.try_recv().is_err());
     }
 
     #[test]

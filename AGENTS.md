@@ -893,13 +893,18 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   way with nothing to install and no password prompt to script. The app
   verifies with `minisign-verify`, which has no dependencies. Downloads go
   through curl, as the model calls do.
-- Checked at start and every six hours after: a tray app can run for
-  weeks. A pre-release build does not read the feed, and its menu says
-  so: the feed is the latest stable release, and following it moved an
-  experimental install to stable without asking. A check
-  that fails is tried again in 15 minutes, since at login the network is
-  often not up yet; before the first release with a feed that is a 404 in
-  the log each time. One install runs at a time: a second click emptied
+- In 0.9.0 the tray showed no way to update between the startup check
+  and the next one six hours later. Stable builds also offer “Check for
+  updates…” under the version. The result stays in the menu when it
+  reopens. Only “Update and restart” or its retry installs a release.
+  The small feed gets 15 seconds and the bundle gets five minutes.
+  Failed checks retry automatically after 15 minutes, since the network
+  is often down at login. A pre-release build skips the stable feed
+  because following it once moved an experimental install to stable.
+  On 2026-12-12, a private Hyprland session with a simulated feed
+  exercised the D-Bus menu through an offline check, a failed download
+  and both retries.
+- One install runs at a time. A second click emptied
   the folder the first installer was running from. The app waits for the
   installer; it is stopped while it waits, so if the wait ends the
   installer failed without replacing Squiggle, and Update works again. A
