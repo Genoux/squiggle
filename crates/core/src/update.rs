@@ -78,7 +78,8 @@ pub fn follows_releases(running: &str) -> bool {
 pub fn offered(feed: &str, running: &str, platform: &str) -> Result<Option<Release>> {
     let feed: Feed =
         serde_json::from_str(feed).context("the update feed is not what was expected")?;
-    let version = feed.version.trim_start_matches('v');
+    let version = feed.version.strip_prefix('v').unwrap_or(&feed.version);
+    ensure!(numbers(version).is_some(), "invalid update feed version");
     let Some(bundle) = feed.platforms.get(platform) else {
         return Ok(None);
     };
@@ -164,6 +165,13 @@ mod tests {
                 signature: "sig".into(),
             })
         );
+    }
+
+    #[test]
+    fn a_bad_feed_version_cannot_report_the_app_as_current() {
+        for version in ["latest", "", "0.9", "vv0.9.2"] {
+            assert!(offered(&feed(version, BUNDLE), "0.5.0", "linux-x86_64").is_err());
+        }
     }
 
     #[test]
