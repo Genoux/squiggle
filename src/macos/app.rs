@@ -1,11 +1,12 @@
 //! The menu bar app: the controller AppKit calls into, the status menu, and
 //! the dialogs. The run loop itself is `surface::Engine`.
 
+use super::widget::Popup;
 use crate::macos::ax;
-use crate::macos::dictionary::Dictionary;
 use crate::macos::host::MacHost;
 use crate::macos::overlay::Overlay;
 use crate::surface::menu::{Command, Item, menu};
+use crate::surface::widget::Page;
 use crate::surface::{ADD_CREDITS, Action, Engine, Status, TICK, recent_log, save_key};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -14,9 +15,10 @@ use objc2::{
     define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSImage,
-    NSMenu, NSMenuItem, NSSecureTextField, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
-    NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSSecureTextField, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
+    NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSData, NSString, NSTimer, NSURL};
@@ -36,8 +38,7 @@ struct State {
     menu: Option<Retained<NSMenu>>,
     /// What each drawn item's tag indexes, so one selector serves them all.
     commands: Vec<Command>,
-    /// Built the first time it is opened, then kept.
-    dictionary: Option<Dictionary>,
+    popup: Popup,
 }
 
 pub struct Ivars {
@@ -77,7 +78,7 @@ define_class!(
             let tagged = tag(sender);
             self.with_state(|state, me| {
                 state.engine.act(Action::Learn, tagged);
-                if let Some(dictionary) = state.dictionary.as_mut().filter(|d| d.visible()) {
+                if let Some(dictionary) = state.popup.dictionary.as_mut() {
                     dictionary.reload(me.target(), me.mtm());
                 }
             });
@@ -108,6 +109,49 @@ define_class!(
             self.act(Action::PauseHour, sender);
         }
 
+        #[unsafe(method(trayClick:))]
+        fn tray_click(&self, _sender: &AnyObject) {
+            let right = NSApplication::sharedApplication(self.mtm())
+                .currentEvent()
+                .is_some_and(|event| {
+                    event.r#type() == NSEventType::RightMouseUp
+                        || event.modifierFlags().contains(NSEventModifierFlags::Control)
+                });
+            if !right {
+                self.run(Command::ToggleWidget);
+                return;
+            }
+            let mut menu = None;
+            self.with_state(|state, me| {
+                state.popup.close();
+                let button = state.status.as_ref().and_then(|item| item.button(me.mtm()));
+                menu = state.menu.clone().zip(button);
+            });
+            // Tracking the menu can call choose: synchronously. Release the
+            // RefCell borrow first or those clicks are dropped.
+            if let Some((menu, button)) = menu {
+                menu.popUpMenuPositioningItem_atLocation_inView(
+                    None,
+                    CGPoint::new(0., button.bounds().size.height),
+                    Some(&button),
+                );
+            }
+        }
+
+        #[unsafe(method(widgetHome:))]
+        fn widget_home(&self, _sender: &AnyObject) {
+            self.run(Command::Show(Page::Home));
+        }
+
+        #[unsafe(method(widgetAction:))]
+        fn widget_action(&self, sender: &AnyObject) {
+            let mut command = None;
+            self.with_state(|state, _| command = state.popup.commands.get(tag(sender)).copied());
+            if let Some(command) = command {
+                self.run(command);
+            }
+        }
+
         #[unsafe(method(choose:))]
         fn choose(&self, sender: &AnyObject) {
             let index = tag(sender);
@@ -121,7 +165,7 @@ define_class!(
         #[unsafe(method(addWord:))]
         fn add_word(&self, _sender: &AnyObject) {
             self.with_state(|state, me| {
-                let changed = state
+                let changed = state.popup
                     .dictionary
                     .as_mut()
                     .is_some_and(|d| d.add(me.target(), me.mtm()));
@@ -135,7 +179,7 @@ define_class!(
         fn remove_word(&self, sender: &AnyObject) {
             let index = tag(sender);
             self.with_state(|state, me| {
-                let changed = state
+                let changed = state.popup
                     .dictionary
                     .as_mut()
                     .is_some_and(|d| d.remove(index, me.target(), me.mtm()));
@@ -179,13 +223,30 @@ impl Controller {
     }
 
     fn run(&self, command: Command) {
+        self.with_state(|state, me| {
+            if let Some(anchor) = state.status.as_ref().and_then(|item| item.button(me.mtm())) {
+                state.popup.navigate(
+                    command,
+                    &anchor,
+                    &state.engine.status(),
+                    me.target(),
+                    me.mtm(),
+                );
+            }
+        });
         match command {
+            Command::StartAtLogin(_) | Command::Show(_) | Command::ToggleWidget => {}
             Command::PauseFor(index) => self.update(|engine| engine.pause_for(index)),
             Command::Resume => self.update(Engine::resume),
             Command::TurnOn(index) => self.update(|engine| engine.turn_on(index)),
             Command::TurnAllOn => self.update(Engine::turn_all_on),
-            Command::AddCredits => {
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(ADD_CREDITS)) {
+            Command::AddCredits | Command::ReleaseNotes => {
+                let address = if command == Command::AddCredits {
+                    ADD_CREDITS
+                } else {
+                    crate::surface::widget::NOTES
+                };
+                if let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) {
                     NSWorkspace::sharedWorkspace().openURL(&url);
                 }
             }
@@ -200,13 +261,6 @@ impl Controller {
                 });
             }
             Command::Spelling(index) => self.update(|engine| engine.set_dialect(index)),
-            Command::Dictionary => self.with_state(|state, me| {
-                let (target, mtm) = (me.target(), me.mtm());
-                state
-                    .dictionary
-                    .get_or_insert_with(|| Dictionary::new(target, mtm))
-                    .show(target, mtm);
-            }),
             Command::CopyLog => copy_recent_log(self.mtm()),
             Command::CheckForUpdates => self.update(Engine::check_for_updates),
             Command::Update => self.update(Engine::install_update),
@@ -236,7 +290,11 @@ impl Controller {
 /// Draws the menu again when what it shows has changed.
 fn sync_menu(state: &mut State, controller: &Controller) {
     let status = state.engine.status();
-    if state.drawn.as_ref() == Some(&status) {
+    let changed = state.drawn.as_ref() != Some(&status);
+    state
+        .popup
+        .sync(&status, changed, controller.target(), controller.mtm());
+    if !changed {
         return;
     }
     let Some(bar_menu) = &state.menu else {
@@ -265,24 +323,10 @@ fn draw(
         drawn
     };
     match item {
-        Item::Note(label) => menu_item(label, None, "", target, mtm),
         Item::Separator => NSMenuItem::separatorItem(mtm),
-        Item::Action {
-            label,
-            enabled,
-            command,
-        } => {
-            let drawn = clickable(label, *command);
-            drawn.setEnabled(*enabled);
-            drawn
-        }
-        Item::Check { label, on, command } => {
-            let drawn = clickable(label, *command);
-            drawn.setState(*on as isize);
-            drawn
-        }
-        Item::Submenu { label, items } => {
-            let drawn = menu_item(label, None, "", target, mtm);
+        Item::Action(label, command) => clickable(label, *command),
+        Item::Pause(items) => {
+            let drawn = menu_item("Pause", None, "", target, mtm);
             drawn.setEnabled(true);
             let submenu = NSMenu::new(mtm);
             submenu.setAutoenablesItems(false);
@@ -388,6 +432,11 @@ fn build_menu(state: &mut State, controller: &Controller, mtm: MainThreadMarker)
     let bar = NSStatusBar::systemStatusBar();
     let item = bar.statusItemWithLength(NSVariableStatusItemLength);
     if let Some(button) = item.button(mtm) {
+        unsafe {
+            button.setTarget(Some(controller.target()));
+            button.setAction(Some(sel!(trayClick:)));
+        }
+        button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
         // The mark, as a template image: black on clear, drawn at 2x for 18 x
         // 16 points, so AppKit colours it for a light or dark menu bar.
         let data = NSData::with_bytes(MENU_BAR_ICON);
@@ -404,7 +453,7 @@ fn build_menu(state: &mut State, controller: &Controller, mtm: MainThreadMarker)
 
     let bar_menu = NSMenu::new(mtm);
     bar_menu.setAutoenablesItems(false);
-    item.setMenu(Some(&bar_menu));
+
     state.status = Some(item);
     state.menu = Some(bar_menu);
     sync_menu(state, controller);
@@ -421,7 +470,7 @@ pub(crate) fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         ("Copy", sel!(copy:), "c"),
         ("Paste", sel!(paste:), "v"),
         ("Select All", sel!(selectAll:), "a"),
-        // The dictionary window: Squiggle has no File or Window menu to carry it.
+        // Squiggle has no File or Window menu to carry this shortcut.
         ("Close Window", sel!(performClose:), "w"),
     ] {
         // No target: the action goes to whatever has focus, the key field.
@@ -459,7 +508,7 @@ pub fn run() -> anyhow::Result<()> {
         status: None,
         menu: None,
         commands: Vec::new(),
-        dictionary: None,
+        popup: Popup::new(mtm),
     };
     state.engine.watch_updates();
     build_menu(&mut state, &controller, mtm);

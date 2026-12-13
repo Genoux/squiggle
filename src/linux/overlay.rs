@@ -79,7 +79,7 @@ fn relative(mark: &Mark, origin: Rect) -> Mark {
     }
 }
 
-fn gdk_monitor(connector: &str) -> Option<gdk::Monitor> {
+pub(super) fn gdk_monitor(connector: &str) -> Option<gdk::Monitor> {
     gdk::Display::default()?
         .monitors()
         .iter::<gdk::Monitor>()

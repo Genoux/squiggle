@@ -11,8 +11,10 @@ mod hypr;
 mod key;
 #[cfg(test)]
 mod lab;
+mod login;
 mod overlay;
 mod tray;
+mod widget;
 
 use crate::surface::menu::Command;
 use crate::surface::{self, Engine, Field as _, Status, TICK};
@@ -65,6 +67,10 @@ pub fn run() -> anyhow::Result<()> {
     *engine.borrow_mut() = Some(started);
 
     let (sender, commands) = mpsc::channel();
+    let dict_engine = Rc::downgrade(&engine);
+    let mut popup = widget::Popup::new(sender.clone(), move || {
+        with_engine(&dict_engine, LinuxEngine::recheck)
+    });
     let initial = engine.borrow().as_ref().map(Engine::status);
     let tray = initial.and_then(|status| {
         tray::spawn(status, dark.load(Ordering::Relaxed), sender)
@@ -81,14 +87,17 @@ pub fn run() -> anyhow::Result<()> {
             && let Some(engine) = engine.as_mut()
         {
             engine.tick();
-            commands
-                .try_iter()
-                .for_each(|command| apply(command, engine, &shared, &quit));
+            for command in commands.try_iter() {
+                popup.navigate(command);
+                apply(command, engine, &shared, &quit);
+            }
             let now = (engine.status(), dark.load(Ordering::Relaxed));
-            if let Some(tray) = &tray
-                && drawn.as_ref() != Some(&now)
-            {
-                tray.show(now.0.clone(), now.1);
+            let changed = drawn.as_ref() != Some(&now);
+            popup.sync(&now.0, now.1, changed);
+            if changed {
+                if let Some(tray) = &tray {
+                    tray.show(now.0.clone(), now.1);
+                }
                 drawn = Some(now);
             }
         }
@@ -110,12 +119,16 @@ fn apply(
         Command::Resume => engine.resume(),
         Command::TurnOn(index) => engine.turn_on(index),
         Command::TurnAllOn => engine.turn_all_on(),
-        Command::AddCredits => {
-            if let Err(err) = gtk::gio::AppInfo::launch_default_for_uri(
-                surface::ADD_CREDITS,
-                None::<&gtk::gio::AppLaunchContext>,
-            ) {
-                note!("opening {}: {err}", surface::ADD_CREDITS);
+        Command::AddCredits | Command::ReleaseNotes => {
+            let url = if command == Command::AddCredits {
+                surface::ADD_CREDITS
+            } else {
+                surface::widget::NOTES
+            };
+            if let Err(err) =
+                gtk::gio::AppInfo::launch_default_for_uri(url, None::<&gtk::gio::AppLaunchContext>)
+            {
+                note!("opening {url}: {err}");
             }
         }
         Command::ToggleAi => engine.toggle_ai(),
@@ -129,10 +142,7 @@ fn apply(
             });
         }
         Command::Spelling(index) => engine.set_dialect(index),
-        Command::Dictionary => {
-            let shared = shared.clone();
-            dictionary::show(move || with_engine(&shared, LinuxEngine::recheck));
-        }
+        Command::StartAtLogin(_) | Command::ToggleWidget | Command::Show(_) => {}
         Command::CopyLog => actions::copy_recent_log(),
         Command::CheckForUpdates => engine.check_for_updates(),
         Command::Update => engine.install_update(),

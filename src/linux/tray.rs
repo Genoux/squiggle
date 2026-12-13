@@ -5,7 +5,7 @@
 use crate::surface::Status;
 use crate::surface::menu::{Command, Item, menu};
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::menu::{StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Tray};
 use std::sync::mpsc::Sender;
 
@@ -53,33 +53,15 @@ fn send(command: Command) -> Action {
 
 fn render(item: Item) -> MenuItem<SquiggleTray> {
     match item {
-        Item::Note(label) => StandardItem {
-            label,
-            enabled: false,
-            ..Default::default()
-        }
-        .into(),
         Item::Separator => MenuItem::Separator,
-        Item::Action {
-            label,
-            enabled,
-            command,
-        } => StandardItem {
-            label,
-            enabled,
+        Item::Action(label, command) => StandardItem {
+            label: label.into(),
             activate: send(command),
             ..Default::default()
         }
         .into(),
-        Item::Check { label, on, command } => CheckmarkItem {
-            label,
-            checked: on,
-            activate: send(command),
-            ..Default::default()
-        }
-        .into(),
-        Item::Submenu { label, items } => SubMenu {
-            label,
+        Item::Pause(items) => SubMenu {
+            label: "Pause".into(),
             submenu: items.into_iter().map(render).collect(),
             ..Default::default()
         }
@@ -98,7 +80,9 @@ impl SquiggleTray {
 }
 
 impl Tray for SquiggleTray {
-    const MENU_ON_ACTIVATE: bool = true;
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.commands.send(Command::ToggleWidget);
+    }
 
     fn id(&self) -> String {
         "squiggle".into()
@@ -179,76 +163,23 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_draws_the_shared_menu_in_order() {
-        let (tray, _) = tray();
-        let drawn = tray.menu();
-        let shared = menu(&status());
-        assert_eq!(drawn.len(), shared.len());
-        let drawn_separators: Vec<bool> = drawn
-            .iter()
-            .map(|item| matches!(item, MenuItem::Separator))
-            .collect();
-        let shared_separators: Vec<bool> =
-            shared.iter().map(|item| *item == Item::Separator).collect();
-        assert_eq!(drawn_separators, shared_separators);
-        let names: Vec<&str> = drawn.iter().filter_map(label).collect();
-        assert_eq!(names[0], concat!("Squiggle ", env!("CARGO_PKG_VERSION")));
-        assert_eq!(names[2], "Pause");
-        assert_eq!(names.last(), Some(&"Quit Squiggle"));
-    }
-
-    #[test]
-    fn checking_for_updates_never_sends_the_install_command() {
-        let (mut tray, commands) = tray();
+    fn left_click_opens_the_widget_and_right_click_keeps_quick_actions() {
+        let (mut tray, rx) = tray();
+        tray.activate(0, 0);
+        assert_eq!(rx.try_recv(), Ok(Command::ToggleWidget));
         let menu = tray.menu();
-        let MenuItem::Standard(check) = &menu[1] else {
-            panic!("missing update action")
+        assert_eq!(
+            menu.iter().filter_map(label).collect::<Vec<_>>(),
+            ["Pause", "Settings…", "Quit Squiggle"]
+        );
+        let MenuItem::Standard(settings) = &menu[1] else {
+            panic!()
         };
-        if !squiggle_core::update::follows_releases(env!("CARGO_PKG_VERSION")) {
-            assert!(!check.enabled);
-            return;
-        }
-        assert_eq!(check.label, "Check for updates…");
-        assert!(check.enabled);
-        (check.activate)(&mut tray);
-        assert_eq!(commands.try_recv(), Ok(Command::CheckForUpdates));
-        assert!(commands.try_recv().is_err());
-    }
-
-    #[test]
-    fn the_note_is_disabled() {
-        let (tray, _) = tray();
-        let menu = tray.menu();
-        let MenuItem::Standard(note) = &menu[0] else {
-            panic!("the name is a standard item");
-        };
-        assert!(!note.enabled);
-    }
-
-    #[test]
-    fn clicking_an_item_sends_its_command() {
-        let (mut tray, commands) = tray();
-        let menu = tray.menu();
-        let Some(MenuItem::Checkmark(ai)) = menu
-            .iter()
-            .find(|item| label(item) == Some("AI suggestions"))
-        else {
-            panic!("AI suggestions is a checkmark");
-        };
-        (ai.activate)(&mut tray);
-        assert_eq!(commands.try_recv(), Ok(Command::ToggleAi));
-    }
-
-    #[test]
-    fn the_spelling_submenu_is_rendered_with_its_choices() {
-        let (tray, _) = tray();
-        let menu = tray.menu();
-        let Some(MenuItem::SubMenu(spelling)) =
-            menu.iter().find(|item| label(item) == Some("Spelling"))
-        else {
-            panic!("no spelling submenu");
-        };
-        assert_eq!(spelling.submenu.len(), crate::surface::DIALECTS.len());
+        (settings.activate)(&mut tray);
+        assert_eq!(
+            rx.try_recv(),
+            Ok(Command::Show(crate::surface::widget::Page::Settings))
+        );
     }
 
     #[test]
