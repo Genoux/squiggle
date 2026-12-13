@@ -40,13 +40,12 @@ Two surfaces, both drawn over other apps and none of them a window to switch to:
 - **Underlines** - red for mistakes, blue for clearer wording, drawn under the words.
 - **The card** - on hover: the change, why, Accept / Dismiss / Add to dictionary.
 
-The menu bar icon (the tray on Linux) holds the switches. No Dock icon.
+Click the menu bar icon (the tray on Linux) to see what Squiggle is doing,
+change spelling, manage excluded fields or edit the personal dictionary.
+Right-click for Pause or Resume, Settings and Quit. No Dock icon.
 
-One window exists: the personal dictionary, opened from the menu, to add and
-remove words.
-
-Installing is one line in a terminal. Updates arrive in the menu, one click to
-install.
+Installing takes one line in a terminal. The widget shows the installed
+version and lets you check for updates. You decide when to restart.
 
 ## Capabilities and Constraints
 

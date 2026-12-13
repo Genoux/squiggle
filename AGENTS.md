@@ -33,9 +33,8 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   component, `tokens.json` holds the values for the code and for the Linux
   surface. It lives in the repo because the repo is private and the page must
   change with the code; tests fail when either disagrees with the code.
-- One binary. Flow splits daemon and console because iced brings wgpu; Squiggle
-  draws with AppKit directly and has no settings window yet. If one is added
-  with iced, it goes in its own workspace root like Flow's console.
+- The tray widget uses AppKit and GTK in the existing binary. A separate
+  console with history and stats felt too large for daily controls.
 
 ## Checking
 
@@ -208,46 +207,26 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   (`protect::keep_known`), which also covers cached answers and keeps the
   list on the Mac. A dictionary word in another case may still take the
   dictionary's spelling ("hyprland" -> "Hyprland").
-- The menu's spelling reaches the model too: it was Harper-only, and with
+- The spelling setting reaches the model too: it was Harper-only, and with
   AI on "British" did nothing. American adds nothing to the prompt, so the
   benchmarked prompt is what American users get; the others name the
   spelling with examples. The answer cache is cleared when it changes.
-- The dictionary has a window (`dictionary.rs`): a field to add, the list
-  to remove from, in the card's look. A Flow-styled console with history
-  and stats was mocked first and judged too much; a neutral Mac window
-  came next, and then the user asked for nothing macOS-specific, since
-  Linux follows. It is borderless, with its own header and close button,
-  and says it can become key (`KeyWindow`): a borderless window refuses
-  keys otherwise, and the field must take them. An accessory app activates
-  itself to give it them. Escape and Command-W close it; no focus ring,
-  since the ring is the system accent. `dictionary.txt` stays the store,
-  so a word added from a card or typed into the file shows on the next
-  open.
-- The menu is decided once, in `surface/menu.rs`: `menu(&Status)` returns
-  the items, their order, labels and enabled states, and each platform only
-  draws them and sends the clicked `Command` back. The two menus had drifted
-  (a "Check as I type" the Linux tray ordered differently, a version line of
-  its own) because each listed its own items. macOS rebuilds the NSMenu when
-  `Status` changes and tags each item with an index into the commands drawn,
-  one selector for all.
-- The menu has no status line and no on/off switch. The line named the
-  model, then said "on this Mac only" or "AI unavailable", then just
-  "Checking as you type", which told nothing: running is on, quitting is
-  off. Why a model call failed is in the log. It is ordered as most menu
-  bar apps are: name and version, what Squiggle is doing, settings, then
-  the log and Quit. Pausing is a "Pause ▸" submenu (30 minutes, 1 hour,
-  3 hours, until tomorrow), as Slack and Dropbox offer it: a lone "Pause
-  for an hour" read oddly. Paused, the menu says "Paused until 15:40" and
-  offers Resume in its place. Without Accessibility, "Grant Accessibility
-  access…" comes first after the name. A pause lives in memory only, so
-  a restart is a fresh start; an `enabled` line in an old config is
-  ignored, so it cannot leave Squiggle off with no switch.
-- One status does show: "AI suggestions stopped: add OpenRouter credits…"
-  (or "check your OpenRouter key…"), under the name, while the model
-  refuses for a reason only the writer can end (`router::blocked`: a 402
-  or a 401). The key ran out of credits and the log was the only place
-  that said so; underlines just stopped. The network or a busy provider
-  passes on its own and shows nothing.
+- A click opens the Everyday widget. Right-click opens the native menu
+  with Pause or Resume, Settings and Quit. Settings leads back to the
+  main view so even panels that only open the context menu can reach it.
+  The two platforms once disagreed about menu order and version text.
+  Both now draw `surface::menu` and `surface::widget::rows` from the
+  same engine status. On macOS the menu can call its action synchronously,
+  so the controller releases its state borrow before tracking the menu.
+- A pause lives in memory only. An old config's `enabled` line is ignored
+  so it cannot leave Squiggle off with no switch. A missing Accessibility
+  grant, a rejected OpenRouter key or exhausted credits get an action
+  in the widget. Once the key ran out of credits and the log was the only
+  place that said why the model stopped checking.
+- The personal dictionary opens inside the widget. It reads
+  `dictionary.txt` on each open so a word added from a card shows up.
+  The same native dictionary view is used by the macOS preview.
+
 - Squiggle is turned off per field, from the card, as in Grammarly: the ⋯
   at the title's end opens "Don't suggest in this field" and the hour's
   pause. A per-app "Turn off in <app>" in the menu came first and was
@@ -256,8 +235,7 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   field, its id and its first label; the id or the label is enough,
   since a page may make up ids per load. Those are saved to `off.txt`; a
   field with neither is kept off by its element until Squiggle quits. The
-  menu's "Off in N fields" lists them to turn back on, and is hidden
-  when there are none. The ⋯'s menu is drawn in the card's look, not a
+  widget lists them under “Excluded fields” to turn back on. The ⋯'s menu is drawn in the card's look, not a
   system menu, from the same items (`card::MENU`), icons
   (`theme::icon`) and place (`theme::menu_at`) on both platforms, and is
   inside the hover corridor. macOS draws it in panels of its own over the
@@ -501,8 +479,7 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   thread; the tick pushes `Status` to the tray only when it changed. Spawned
   with `assume_sni_available`: at login Squiggle can start before the shell
   has a tray host, and the icon should appear when the host does. The
-  tray only draws `surface::menu` (checkmarks, no radio group, for the
-  spelling choices).
+  tray sends `ToggleWidget` on activation.
 - The tray's app name is the desktop entry's name, found among
   `gio::AppInfo::all` by id (`{class}.desktop`, any case): gio 0.22 moved
   `DesktopAppInfo` into a crate this tree does not have. A class with no
@@ -527,25 +504,16 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   `systemctl --user start squiggle.service`, not the binary, so the log and
   the updater's stop still reach it. Before it, Quit on Linux left no way
   back but a terminal or a new session.
-- "Personal dictionary…" opens the dictionary window (`dictionary.rs`):
-  a field with Add (Enter too) and the list with a remove button on each
-  word, in the stylesheet `card::css` appends to, so light or dark and
-  matugen-proof like the card. It first opened `dictionary.txt` with
-  `xdg-open`, which under the systemd user unit found no handler and did
-  nothing. It is a plain toplevel, not a layer surface: only a toplevel
-  takes the keyboard on Wayland, and a layer surface that asks for it
-  would hold it for every app. Borderless, with its own close button and
-  Escape, as on the Mac. One at a time: a second click presents it, with
-  the file read again. Hyprland would tile it, so a window rule floats and
-  centres it, sent over the socket at startup beside the layer rule and
-  matched by title (`Squiggle dictionary`), not class: GTK takes the class
-  from the program, shared with the key window. Reading, adding (trim, no
-  whitespace inside, no duplicate in any case), removing and the order are
-  `squiggle_core::config`, shared with macOS, as are its words
-  (`surface::dictionary`). An add or remove asks the engine to check again
-  at once; the worker reads the file per check, so nothing caches the old
-  list. A word added from a card while the window is open shows only on the
-  next present.
+- The GTK widget requests the keyboard only while its layer is mapped.
+  Escape and a click outside unmap it. Keeping this separate from the
+  underline layer lets the dictionary take input without taking keys from
+  the editor while checking. StatusNotifierItem may report (0,0) for a
+  click on another output, so the widget uses Hyprland's pointer and the
+  output's usable area. A private Hyprland session on 2026-12-12 exercised
+  activation, adding a word with Enter, both ways to dismiss the widget,
+  switching spelling and pausing and resuming through the shared status.
+  Opening the dictionary file with `xdg-open` had failed silently when
+  the systemd user unit found no handler.
 
 ## macOS surface
 
@@ -802,9 +770,9 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   which the stroke matches the font's stem, and longer ones read as a coil
   or as letters. Beside the word it can still read as "nu". In the app
   icon the mark is 642 of the tile's 824 wide (78%, R10.4's cap; ink 13.4%
-  of the tile, short of 15% because the cap stops it), on a tile shaded from
-  #4A4540 at the top to the ink below (the App icons standard): the flat ink tile read as
-  flat beside the other launcher icons. Linux gets the same drawing scaled
+  of the tile, short of 15% because the cap stops it), in white on solid
+  #18181B. The gradient was retired without changing the mark or either
+  tray asset. Linux gets the same drawing scaled
   to its grid (`app-icon-linux-256.png`, tile 896 at 64, R10.2). In the Linux
   tray the mark spans the full width of an 18-unit canvas, 22% ink, so it
   weighs the same as the owner's other tray icons (the App icons standard): on a 22-unit
@@ -818,8 +786,7 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   squiggle knowing that, since it is the name. Before Fold: a g whose
   tail was the underline shipped in 0.2.0, and `text.badge.checkmark`
   before the rename. The brand is shown on dark, paper (#F1ECE4) on ink
-  (#1C1A18); the tile's colour was left as it was and is still open. On
-  macOS the icon is a template image (`menubar@2x.png`, 18 x 16 points); a
+  (#1C1A18). On macOS the icon is a template image (`menubar@2x.png`, 18 x 16 points); a
   Linux tray takes raw ARGB32 pixels from the binary, in the desktop's
   light or dark, following the portal as the card does.
   `assets/brand/build` renders every PNG, the .ico and the tray pixels
@@ -894,9 +861,10 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   verifies with `minisign-verify`, which has no dependencies. Downloads go
   through curl, as the model calls do.
 - In 0.9.0 the tray showed no way to update between the startup check
-  and the next one six hours later. Stable builds also offer “Check for
-  updates…” under the version. The result stays in the menu when it
-  reopens. Only “Update and restart” or its retry installs a release.
+  and the next one six hours later. Version 0.9.2 added a manual check.
+  The widget now keeps that action beside the version on both the main
+  view and Settings. The result survives closing the widget. Only
+  “Update and restart” or its retry installs a release.
   The small feed gets 15 seconds and the bundle gets five minutes.
   Failed checks retry automatically after 15 minutes, since the network
   is often down at login. A pre-release build skips the stable feed
@@ -904,6 +872,11 @@ macOS ships first; Linux (Wayland, Hyprland) follows on the same engine.
   On 2026-12-12, a private Hyprland session with a simulated feed
   exercised the D-Bus menu through an offline check, a failed download
   and both retries.
+- Start at login changes only the link under `graphical-session.target.wants`
+  on Linux or the location of the launch agent plist on macOS. Stopping
+  the running service would quit Squiggle mid-click. The installer preserves
+  the previous choice when restarting after an update. Both installer paths
+  were checked with simulated service managers on 2026-12-12.
 - One install runs at a time. A second click emptied
   the folder the first installer was running from. The app waits for the
   installer; it is stopped while it waits, so if the wait ends the

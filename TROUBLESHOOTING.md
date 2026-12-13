@@ -4,12 +4,26 @@ Start with `squiggle doctor` (on a Mac
 `~/Applications/Squiggle.app/Contents/MacOS/squiggle doctor`), click into the field
 that is misbehaving, and read what it says.
 
+## Using the tray
+
+Click the Squiggle icon in the menu bar or Linux tray to open the widget.
+You can pause checking, change spelling, edit your personal dictionary or
+turn suggestions back on in excluded fields. Click outside to close it.
+
+Right-click for **Pause** or **Resume**, **Settings** and **Quit Squiggle**.
+If your panel always opens this menu, choose **Settings** and use the back
+arrow to reach the widget. **Start at login** appears when Squiggle recognizes
+its installed service. Changing it leaves the current session running.
+
 ## Checking for updates
 
-Open Squiggle’s tray or menu bar icon and choose **Check for updates…**.
-Reopen the menu to see the result beside the version. If a newer release
-is available, choose **Update and restart** to install it. If the check
-or download fails, you can retry from the same menu.
+Click the version row at the bottom of the widget or Settings to check
+for updates, even when it says **Up to date**. If a release is available,
+**What’s new** opens the release notes. Choose **Update and restart** to
+install it. If the check or download fails, you can retry in the widget.
+
+On 0.9.2, choose **Check for updates…** in the tray menu and reopen
+the menu to see the result beside the version.
 
 On versions through 0.9.1 the update option appears only after Squiggle
 finds a release. It checks at startup and every six hours. To check and
@@ -19,12 +33,12 @@ Pre-release builds skip stable updates.
 
 ## Nothing is underlined anywhere
 
-- **Accessibility is not allowed.** The menu starts with *Grant Accessibility access…*.
+- **Accessibility is not allowed.** Click *Grant Accessibility access…* in the widget.
   System Settings → Privacy & Security → Accessibility → enable Squiggle.
 - **After an update it stopped working.** macOS ties the grant to the app's
   signature, and each install signs it anew. Remove Squiggle from the
   Accessibility list with **−**, then add it back (or toggle it off and on).
-- **It is paused.** The menu says *Paused until …*; click *Resume*.
+- **It is paused.** Click *Resume* beside *Paused until …*.
 
 ## Nothing is underlined in one app
 
@@ -41,15 +55,16 @@ Pre-release builds skip stable updates.
 
 ## Only spelling is caught, never the subtler mistakes
 
-AI suggestions need a key: menu → *OpenRouter key…*. Out of credits or with a
-key OpenRouter refuses, the menu says so under its name (*AI suggestions
-stopped: …*), and Squiggle keeps checking on this computer meanwhile. For any
-other failure, *Copy recent log* has the reason ("model check failed").
+Open **Settings → OpenRouter key** to add or replace your key.
+If OpenRouter refuses the key or you run out of credits, the widget
+shows a shortcut to fix it. Local checking continues. For other failures,
+use **Settings → Diagnostics → Copy recent log** and look for
+“model check failed”.
 
 ## Nothing is underlined in one field
 
-It may have been turned off from a card's ⋯. Menu → *Off in N fields* lists
-them; click one to turn it back on.
+You may have turned off suggestions from a card’s ⋯ menu. Open
+**Excluded fields** in the widget and select the field to turn them back on.
 
 ## Accept does nothing, or pastes something else
 

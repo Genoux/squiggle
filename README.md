@@ -28,20 +28,18 @@ curl -fsSL https://github.com/Genoux/squiggle/releases/latest/download/install.s
 That downloads the latest release and installs it; nothing is built. To build
 from source instead, clone the repository and run `./packaging/install.sh`.
 
-That puts **Squiggle.app** in `~/Applications`, starts it, and starts it again at
-every login. Nothing is written outside your home directory and nothing needs
-`sudo`.
+The installer puts **Squiggle.app** in `~/Applications` and starts it.
+You can turn off **Start at login** in Settings. Everything stays in your
+home directory and installation needs no `sudo`.
 
-The first launch asks for Accessibility access: that is how Squiggle reads the
-field you are typing in and writes a fix back. Then open the menu bar icon →
-**OpenRouter key…** for AI suggestions, or skip it and keep the on-device
-checks only.
+The first time you launch Squiggle, grant Accessibility access so it can
+read the field you’re typing in and apply fixes. For optional AI suggestions,
+click the menu bar icon and choose **Settings → OpenRouter key**.
 
-Squiggle updates itself. When a newer release is published the menu shows
-"Update available" with "Update and restart"; `squiggle update` does the same
-from a terminal. The download is installed only if Squiggle's own key signed
-it. Removing it is
-`./packaging/uninstall.sh`, which leaves your settings and dictionary alone.
+Click the version at the bottom of the widget to check for updates.
+When a signed release is available, choose **Update and restart** or run
+`squiggle update` in a terminal. To remove Squiggle, run
+`./packaging/uninstall.sh`. Your settings and dictionary stay in place.
 
 ## Linux
 
@@ -73,9 +71,8 @@ Slack, ChatGPT, Orca and other apps that bundle their own Electron read no
 flag file; add the flag to the `Exec` line of a copy of their `.desktop`
 file in `~/.local/share/applications`.
 
-`squiggle doctor` shows what Squiggle can see in the field you click into, and
-the tray icon has the same menu as the Mac's, except that **Personal
-dictionary…** opens `dictionary.txt` in your text editor.
+Click the tray icon to open the same widget as on macOS. If your tray
+opens the context menu, choose **Settings** and use the back arrow.
 
 ## Daily use
 
@@ -84,7 +81,8 @@ dictionary…** opens `dictionary.txt` in your text editor.
 | Red underline | A mistake - spelling, grammar, a wrong word |
 | Blue underline | Correct, but could read better |
 | Hover an underline | Your sentence with the fix in place, then **Accept** / **Dismiss** / **Add to dictionary**; **⋯** → **Don't suggest in this field** |
-| Menu bar icon (tray icon on Linux) | Pause (30 minutes to the rest of the day), the fields turned off (to turn back on), AI on/off, spelling, personal dictionary, key |
+| Click the menu bar or tray icon | Checking status, Pause, AI suggestions, spelling, personal dictionary, excluded fields and updates |
+| Right-click the icon | Pause or Resume, Settings and Quit |
 | `squiggle doctor` | What Squiggle can see in the field you click into |
 | `squiggle check < file.txt` | The same suggestions, printed |
 | `squiggle check --improve < file.txt` | The clearer wording the app proposes, printed |
@@ -93,7 +91,7 @@ Terminals are skipped on purpose, as are password fields.
 
 ## Configuration
 
-`~/.config/squiggle/config.toml`, optional, and written by the menu for you:
+Squiggle saves your settings in `~/.config/squiggle/config.toml`.
 
 ```toml
 ai = true
@@ -101,7 +99,7 @@ dialect = "american"   # british, canadian, australian, indian
 openrouter_key = "sk-or-..."
 ```
 
-Your dictionary opens from the menu bar icon → **Personal dictionary…**, and
+Your dictionary opens from the menu bar icon → **Personal dictionary**, and
 lives in `~/.config/squiggle/dictionary.txt`, one word per line. A word
 in it is never flagged and never changed, by the on-device pass or the AI.
 

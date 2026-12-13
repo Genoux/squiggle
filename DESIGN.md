@@ -73,5 +73,10 @@ and bold green on a fill for what comes; then a row of buttons.
 
 ## The menu bar
 
-The system's spell-check symbol, not a logo: the name will change before
-Squiggle has a mark. A Linux tray takes the icon theme's `tools-check-spelling`.
+The menu bar and tray use the monochrome squiggle. The launcher uses
+the same mark in white on a solid ink tile (#18181B).
+
+A click opens the 340-wide Everyday widget in the card’s type and colours.
+Checking status and Pause sit together. The version and update action stay
+at the bottom of both the main view and Settings. A right-click opens the
+native menu with Pause or Resume, Settings and Quit.
