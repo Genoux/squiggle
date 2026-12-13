@@ -7,8 +7,9 @@ that is misbehaving, and read what it says.
 ## Using the tray
 
 Click the Squiggle icon in the menu bar or Linux tray to open the widget.
-You can pause checking, change spelling, edit your personal dictionary or
-turn suggestions back on in excluded fields. Click outside to close it.
+Pause checking or turn suggestions back on in **Excluded fields**. Open
+**Settings** for **Spelling** and **Personal dictionary**. Click outside
+to close the widget.
 
 Right-click for **Pause** or **Resume**, **Settings** and **Quit Squiggle**.
 If your panel always opens this menu, choose **Settings** and use the back
@@ -17,8 +18,8 @@ its installed service. Changing it leaves the current session running.
 
 ## Checking for updates
 
-Click the version row at the bottom of the widget or Settings to check
-for updates, even when it says **Up to date**. If a release is available,
+Choose **Check for updates** beside the version in the widget or Settings.
+Click **Up to date** to check again. If a release is available,
 **What’s new** opens the release notes. Choose **Update and restart** to
 install it. If the check or download fails, you can retry in the widget.
 

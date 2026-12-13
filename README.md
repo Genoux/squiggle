@@ -36,7 +36,7 @@ The first time you launch Squiggle, grant Accessibility access so it can
 read the field you’re typing in and apply fixes. For optional AI suggestions,
 click the menu bar icon and choose **Settings → OpenRouter key**.
 
-Click the version at the bottom of the widget to check for updates.
+Choose **Check for updates** beside the version at the bottom of the widget.
 When a signed release is available, choose **Update and restart** or run
 `squiggle update` in a terminal. To remove Squiggle, run
 `./packaging/uninstall.sh`. Your settings and dictionary stay in place.
@@ -81,7 +81,7 @@ opens the context menu, choose **Settings** and use the back arrow.
 | Red underline | A mistake - spelling, grammar, a wrong word |
 | Blue underline | Correct, but could read better |
 | Hover an underline | Your sentence with the fix in place, then **Accept** / **Dismiss** / **Add to dictionary**; **⋯** → **Don't suggest in this field** |
-| Click the menu bar or tray icon | Checking status, Pause, AI suggestions, spelling, personal dictionary, excluded fields and updates |
+| Click the menu bar or tray icon | Checking status, Pause, AI suggestions, excluded fields, Settings and updates |
 | Right-click the icon | Pause or Resume, Settings and Quit |
 | `squiggle doctor` | What Squiggle can see in the field you click into |
 | `squiggle check < file.txt` | The same suggestions, printed |
@@ -99,7 +99,10 @@ dialect = "american"   # british, canadian, australian, indian
 openrouter_key = "sk-or-..."
 ```
 
-Your dictionary opens from the menu bar icon → **Personal dictionary**, and
+Open **Settings → Spelling** to choose an English spelling preference.
+Squiggle detects French automatically.
+
+Open **Settings → Personal dictionary** to manage your words. The list
 lives in `~/.config/squiggle/dictionary.txt`, one word per line. A word
 in it is never flagged and never changed, by the on-device pass or the AI.
 
