@@ -8,8 +8,8 @@ system accent or SF font - so the Linux surface draws the same thing.
 
 The design system is `design/index.html`: every token and component, in both
 appearances. Its values are `design/tokens.json`, which `cargo test` checks
-against `src/macos/theme.rs`, `overlay.rs` and `dictionary.rs`, and against the
-page itself. `squiggle preview` draws every card and the dictionary from the
+against the shared theme and widget measures and the page itself.
+`squiggle preview` draws every card and the dictionary from the
 app's own code.
 
 ## Colour
@@ -68,15 +68,37 @@ and bold green on a fill for what comes; then a row of buttons.
 - The sentence is cut to six words either side of the change.
 - A ⋯ at the title's end, 24 square, opens the card's menu: 240 wide, 4
   padding, items 32 high with an icon, in the card's surface and shadow.
-- It fades in over 140ms, moving its last 3pt towards its word. Nothing
-  else moves.
+- It fades in over 140ms, moving its last 3pt towards its word.
 
 ## The menu bar
 
-The menu bar and tray use the monochrome squiggle. The launcher uses
-the same mark in white on a solid ink tile (#18181B).
+The menu bar and tray use the monochrome squiggle. Linux supplies 16,
+22, 32 and 44px icons so the panel can use its own size. The launcher
+keeps its ink tile. Inside the widget the wave sits on a 36px ink
+tile with no baked-in shadow.
 
-A click opens the 340-wide Everyday widget in the card’s type and colours.
-Checking status and Pause sit together. The version and update action stay
-at the bottom of both the main view and Settings. A right-click opens the
-native menu with Pause or Resume, Settings and Quit.
+A click opens the Everyday widget. A right-click opens the native menu
+with Pause or Resume, Settings and Quit.
+
+The 340 × 302 home view keeps Pause or Resume beside the checking
+status. Below it sit AI suggestions, Excluded fields and Settings.
+Show a setup link for AI until a key is configured. Omit the count
+when no fields are excluded. Settings groups English spelling and
+the personal dictionary together. French detection remains automatic.
+
+Let the desktop tint the neutral glass. Use the same ink and foreground
+colours for the enabled switch as for the primary button. On GTK, blur
+only the rounded panel. Keep text legible when the compositor disables blur.
+
+Align content and dividers 24px from the sides. Each navigation row
+has a 38px target inset 12px from the sides. Leave 8px between targets.
+Use a single translucent fill on hover, white on light glass and black
+on dark glass. Reserve the outline for keyboard focus. Ease the highlight
+in over 100ms and clear it immediately on exit. Keep the primary button
+in ink so the label stays readable throughout the fade.
+In the header, footer and field list, highlight only the 32px button.
+The installed version stays separate from the update action.
+
+The dictionary stays 394px tall to leave room for words. Show the site or
+app above the field name in Excluded fields. Offer the bulk action only
+for multiple fields.

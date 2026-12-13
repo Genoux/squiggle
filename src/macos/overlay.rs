@@ -90,7 +90,7 @@ fn screen_around(rect: Rect, mtm: MainThreadMarker) -> Rect {
         .unwrap_or(rect)
 }
 
-fn still<T>(change: impl FnOnce() -> T) -> T {
+pub(super) fn still<T>(change: impl FnOnce() -> T) -> T {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
     let result = change();
@@ -444,8 +444,8 @@ fn fade_in(view: &NSView, from: f64) {
 /// A button of the card: a container whose layer is the fill and outline,
 /// its label, and a transparent button over the whole of it, so the button
 /// is the target and not just its words.
-struct Row {
-    view: Retained<NSView>,
+pub(super) struct Row {
+    pub(super) view: Retained<NSView>,
     rest: Rgba,
     hover: Rgba,
     /// The outline at rest; it gives way to the fill under the pointer.
@@ -456,7 +456,7 @@ struct Row {
 }
 
 impl Row {
-    fn light(&self, lit: bool) {
+    pub(super) fn light(&self, lit: bool) {
         let Some(layer) = self.view.layer() else {
             return;
         };
@@ -648,17 +648,15 @@ fn finish(
     row
 }
 
-/// A button in the card's style for other windows, at the origin. It does
-/// not light under the pointer: only the card polls for that.
-pub(crate) fn plain_button(
+pub(super) fn plain_button(
     words: &str,
     primary: bool,
     selector: Sel,
     target: &AnyObject,
     p: &Palette,
     mtm: MainThreadMarker,
-) -> Retained<NSView> {
-    button(words, primary, 0.0, 0.0, selector, None, 0, target, p, mtm).view
+) -> Row {
+    button(words, primary, 0.0, 0.0, selector, None, 0, target, p, mtm)
 }
 
 /// What a button's click is sent to, in the controller.

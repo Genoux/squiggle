@@ -1,8 +1,5 @@
-//! Ink: one neutral palette per appearance, ink for the main action, and
-//! colour only where it means something - the underline, the words a fix
-//! takes out (red) and puts in (green). Nothing here belongs to macOS - no
-//! system accent, no vibrancy, no SF font - so the Linux surface can take
-//! the same values and look the same.
+//! Ink reserves colour for status and corrections. The panel picks up
+//! its tint from the desktop through a neutral translucent surface.
 //!
 //! It replaced Flow's palette, whose green carried every job (the fix, the
 //! button, the glow after Accept) and whose dark card sat on white documents
@@ -62,8 +59,12 @@ pub const CLEAR: Rgba = black(0.0);
 
 /// One appearance's colours.
 pub struct Palette {
-    /// Cards and the dictionary.
+    /// Correction cards.
     pub surface: Rgba,
+    pub panel: Rgba,
+    pub panel_hover: Rgba,
+    pub panel_hint: Rgba,
+    pub switch_off: Rgba,
     /// The sentence, button labels.
     pub text: Rgba,
     /// Titles, hints.
@@ -92,6 +93,10 @@ pub struct Palette {
 
 pub const LIGHT: Palette = Palette {
     surface: hex(0xFFFFFF),
+    panel: hexa(0xFDFCF9, 0.88),
+    panel_hover: white(0.60),
+    panel_hint: hex(0x545451),
+    switch_off: hex(0x757574),
     text: hex(0x18181B),
     text2: hex(0x66666E),
     line: black(0.13),
@@ -109,6 +114,10 @@ pub const LIGHT: Palette = Palette {
 
 pub const DARK: Palette = Palette {
     surface: hex(0x1C1C1F),
+    panel: hexa(0x141413, 0.80),
+    panel_hover: black(0.22),
+    panel_hint: hex(0xC6C5C2),
+    switch_off: hex(0x787876),
     text: hex(0xEDEDEF),
     text2: hex(0xA1A1AA),
     line: white(0.13),
@@ -320,9 +329,7 @@ pub fn menu_at(card: Rect) -> Rect {
 }
 
 /// The dictionary window.
-pub const DICTIONARY_WIDTH: f64 = 320.0;
-pub const DICTIONARY_HEIGHT: f64 = 460.0;
-pub const DICTIONARY_PAD: f64 = 16.0;
+pub const DICTIONARY_HEIGHT: f64 = 394.0;
 pub const DICTIONARY_ROW: f64 = 36.0;
 
 /// Every button.
@@ -412,10 +419,6 @@ pub const BUTTON: Face = Face {
 };
 pub const BUTTON_MAIN: Face = Face {
     size: 13.5,
-    weight: Weight::Semibold,
-};
-pub const DICTIONARY_TITLE: Face = Face {
-    size: 15.0,
     weight: Weight::Semibold,
 };
 pub const DICTIONARY_HINT: Face = Face {
@@ -537,9 +540,13 @@ pub(crate) mod tokens {
             && (a.a - b.a).abs() <= 0.5 / 255.0 + 1e-6
     }
 
-    fn fields(p: &Palette) -> [(&'static str, Rgba); 13] {
+    fn fields(p: &Palette) -> [(&'static str, Rgba); 17] {
         [
             ("surface", p.surface),
+            ("panel", p.panel),
+            ("panel_hover", p.panel_hover),
+            ("panel_hint", p.panel_hint),
+            ("switch_off", p.switch_off),
             ("text", p.text),
             ("text2", p.text2),
             ("line", p.line),

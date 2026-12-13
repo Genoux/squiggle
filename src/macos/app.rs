@@ -6,7 +6,6 @@ use crate::macos::ax;
 use crate::macos::host::MacHost;
 use crate::macos::overlay::Overlay;
 use crate::surface::menu::{Command, Item, menu};
-use crate::surface::widget::Page;
 use crate::surface::{ADD_CREDITS, Action, Engine, Status, TICK, recent_log, save_key};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -138,15 +137,10 @@ define_class!(
             }
         }
 
-        #[unsafe(method(widgetHome:))]
-        fn widget_home(&self, _sender: &AnyObject) {
-            self.run(Command::Show(Page::Home));
-        }
-
         #[unsafe(method(widgetAction:))]
         fn widget_action(&self, sender: &AnyObject) {
             let mut command = None;
-            self.with_state(|state, _| command = state.popup.commands.get(tag(sender)).copied());
+            self.with_state(|state, _| command = state.popup.command(tag(sender)));
             if let Some(command) = command {
                 self.run(command);
             }
